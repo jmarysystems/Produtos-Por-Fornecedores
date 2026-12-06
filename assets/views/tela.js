@@ -1,6 +1,6 @@
 // Produtos por fornecedor: pesquisa por código (CNPJ/CPF) ou descrição.
-import { sb, listar, criar, excluir } from '../api.js?v=20261206a';
-import * as ui from '../ui.js?v=20261206a';
+import { sb, listar, criar, excluir } from '../api.js?v=20261206b';
+import * as ui from '../ui.js?v=20261206b';
 
 const esc = ui.esc;
 const TAMANHO = 100;

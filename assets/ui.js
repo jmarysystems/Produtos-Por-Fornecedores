@@ -81,3 +81,6 @@ export function dadosDoForm(form) {
   }
   return dados;
 }
+
+export const badge = (texto, cor = 'neutro') =>
+  `<span class="badge badge-${esc(cor)}">${esc(texto)}</span>`;
