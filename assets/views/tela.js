@@ -1,5 +1,5 @@
 // Produtos por fornecedor: pesquisa, vínculos e preço tabelado (importação de planilha).
-import { sb, listar, criar, excluir } from '../api.js?v=20261207a';
+import { sb, listar, criar, atualizar, excluir } from '../api.js?v=20261207a';
 import * as ui from '../ui.js?v=20261207a';
 
 const esc = ui.esc;
@@ -28,7 +28,10 @@ export async function render(raiz, ctx) {
     <div class="cartao" style="margin-bottom:16px">
       <div class="cartao-topo">
         <h2>Produtos por Fornecedor</h2>
-        <span class="sub" id="contagem">${fornecedores.length} fornecedor(es)</span>
+        <div class="linha-acoes">
+          <span class="sub" id="contagem">${fornecedores.length} fornecedor(es)</span>
+          ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar-geral">Importar planilha Preço Tabelado</button>' : ''}
+        </div>
       </div>
 
       <div class="grade grade-3" style="max-width:1100px">
@@ -81,6 +84,7 @@ export async function render(raiz, ctx) {
   const tituloFornecedor = raiz.querySelector('#titulo-fornecedor');
   const botaoAdicionar = raiz.querySelector('#adicionar');
   const botaoImportar = raiz.querySelector('#importar');
+  const botaoImportarGeral = raiz.querySelector('#importar-geral');
   const contagem = raiz.querySelector('#contagem');
 
   const cartaoTabela = raiz.querySelector('#cartao-tabela');
@@ -329,17 +333,25 @@ export async function render(raiz, ctx) {
 
   // ------------------------------------------------------------ importar planilha
   async function importarPlanilha() {
-    if (!atual) return;
-
     const { fechar, corpo } = ui.modal({
-      titulo: 'Importar planilha — Preço Tabelado',
+      titulo: 'Importar planilha — Produtos por Fornecedor',
       largura: '760px',
       corpo: `
         <p class="sub" style="margin-top:0">
-          Aceita <strong>.xlsx</strong>, <strong>.xls</strong> ou <strong>.csv</strong>.
-          Colunas esperadas: CÓDIGO INTERNO DO CLAECK, DESCRIÇÃO DO CLAECK,
-          CÓDIGO INTERNO DO FORNECEDOR, EAN, DESCRIÇÃO DO FORNECEDOR,
-          VALOR CUSTO UNITÁRIO, VALOR VENDA UNITÁRIO TABELA, QUANTIDADE POR EMBALAGEM.
+          Aceita <strong>.xlsx</strong>, <strong>.xls</strong> ou <strong>.csv</strong>
+          (planilha do relatório 160027 — Lista de Itens por Fornecedor,
+          uma loja por arquivo).<br>
+          Colunas esperadas: CÓDIGO INTERNO DA LOJA, DESCRIÇÃO DA LOJA,
+          CÓDIGO INTERNO DO FORNECEDOR, EAN, CÓDIGO DO FORNECEDOR,
+          DESCRIÇÃO DO FORNECEDOR, EMBALAGEM VENDA, EMBALAGEM COMPRA,
+          QUANTIDADE POR EMBALAGEM.<br>
+          O fornecedor é procurado na tabela Fornecedores pela razão social /
+          nome fantasia ou pela raiz do CNPJ. Se encontrar, o Código do Fornecedor
+          é gravado no cadastro. Se não encontrar, o fornecedor é criado com os
+          dados do arquivo e associado. Os produtos são ligados ao fornecedor na
+          tabela Produtos por Fornecedor; vínculos já existentes são mantidos.
+          A loja do arquivo é mostrada na conferência. A tabela Preço Tabelado
+          não é alterada.
         </p>
         <label class="campo"><span>Arquivo</span>
           <input type="file" id="arquivo" accept=".xlsx,.xls,.csv"></label>
@@ -353,16 +365,19 @@ export async function render(raiz, ctx) {
     const campoArquivo = corpo.querySelector('#arquivo');
     const previa = corpo.querySelector('#previa');
     const botaoOk = corpo.querySelector('#ok');
+    const botaoCancelar = corpo.querySelector('#cancelar');
     let linhas = [];
+    let grupos = [];
 
     const mapaColunas = {
-      'CÓDIGO INTERNO DO CLAECK': 'codigo_claeck',
-      'DESCRIÇÃO DO CLAECK': 'descricao_claeck',
-      'CÓDIGO INTERNO DO FORNECEDOR': 'codigo_fornecedor',
+      'CÓDIGO INTERNO DA LOJA': 'sku',
+      'DESCRIÇÃO DA LOJA': 'loja',
+      'CÓDIGO INTERNO DO FORNECEDOR': 'codigo_interno_fornecedor',
       EAN: 'ean',
+      'CÓDIGO DO FORNECEDOR': 'codigo_fornecedor',
       'DESCRIÇÃO DO FORNECEDOR': 'descricao_fornecedor',
-      'VALOR CUSTO UNITÁRIO': 'valor_custo',
-      'VALOR VENDA UNITÁRIO TABELA': 'valor_venda',
+      'EMBALAGEM VENDA': 'embalagem_venda',
+      'EMBALAGEM COMPRA': 'embalagem_compra',
       'QUANTIDADE POR EMBALAGEM': 'quantidade_embalagem',
     };
 
@@ -380,6 +395,50 @@ export async function render(raiz, ctx) {
       const t = String(v).trim().replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
       const n = Number(t);
       return Number.isFinite(n) ? n : null;
+    }
+
+    // "13.907.892 TATYANE DIOGENES MOTA" -> { cnpj: '13907892', nome: 'TATYANE DIOGENES MOTA' }
+    // "3A DISTRIBUIDORA DE ALIM.LTDA ME" -> { cnpj: '', nome: '3A DISTRIBUIDORA DE ALIM.LTDA ME' }
+    // O relatório pode trazer "Telefone: ..." no fim da descrição; é descartado.
+    function dividirDescricaoFornecedor(desc) {
+      const limpa = String(desc || '').split(/telefone:/i)[0];
+      const partes = limpa.trim().split(/\s+/).filter(Boolean);
+      if (!partes.length) return { cnpj: '', nome: '' };
+      const primeiro = partes[0];
+      const soDigitos = primeiro.replace(/\D/g, '');
+      if (/^\d{2,3}\.\d{3}\.\d{3}$/.test(primeiro)
+        || (soDigitos.length >= 8 && /^\d+$/.test(primeiro))) {
+        return { cnpj: soDigitos, nome: partes.slice(1).join(' ') };
+      }
+      return { cnpj: '', nome: partes.join(' ') };
+    }
+
+    // Procura o fornecedor do arquivo na tabela `fornecedores` (já carregada na tela).
+    // Razão social e nome fantasia são iguais no cadastro; compara o nome normalizado
+    // (o arquivo pode trazer o nome truncado) ou a raiz do CNPJ. O código tem prioridade.
+    function procurarFornecedor(codigo, cnpj, nome) {
+      const nomeNorm = normalizar(nome);
+      const cnpjDig = String(cnpj || '').replace(/\D/g, '');
+      let porCodigo = null;
+      let porCnpj = null;
+      let porNome = null;
+      for (const f of fornecedores) {
+        if (!porCodigo && codigo && String(f.codigo_fornecedor || '') === String(codigo)) {
+          porCodigo = f;
+        }
+        if (!porCnpj && cnpjDig.length >= 8) {
+          const cnpjBanco = digitos(f.cnpj_cpf);
+          if (cnpjBanco && (cnpjBanco.startsWith(cnpjDig.slice(0, 8))
+            || cnpjDig.startsWith(cnpjBanco.slice(0, 8)))) porCnpj = f;
+        }
+        if (!porNome && nomeNorm) {
+          const alvo = normalizar(f.razao_social || f.nome_fantasia || '');
+          if (alvo && (alvo === nomeNorm
+            || (nomeNorm.length >= 10 && alvo.startsWith(nomeNorm))
+            || (alvo.length >= 10 && nomeNorm.startsWith(alvo)))) porNome = f;
+        }
+      }
+      return porCodigo || porCnpj || porNome || null;
     }
 
     async function lerArquivo(arquivo) {
@@ -411,6 +470,8 @@ export async function render(raiz, ctx) {
 
       previa.innerHTML = '<p class="sub">Lendo arquivo…</p>';
       botaoOk.disabled = true;
+      linhas = [];
+      grupos = [];
 
       try {
         const brutos = await lerArquivo(arquivo);
@@ -423,38 +484,66 @@ export async function render(raiz, ctx) {
           if (achado) dePara[campo] = achado;
         }
 
-        if (!Object.keys(dePara).length) {
-          throw new Error('Não encontrei as colunas esperadas na primeira linha.');
+        if (!dePara.sku && !dePara.ean) {
+          throw new Error('Não encontrei as colunas CÓDIGO INTERNO DA LOJA ou EAN na primeira linha.');
+        }
+        if (!dePara.codigo_fornecedor && !dePara.descricao_fornecedor) {
+          throw new Error('Não encontrei as colunas CÓDIGO DO FORNECEDOR ou DESCRIÇÃO DO FORNECEDOR na primeira linha.');
         }
 
         linhas = brutos.map((linha) => ({
-          fornecedor_id: atual.id,
-          codigo_claeck: converter(linha[dePara.codigo_claeck], 'texto'),
-          descricao_claeck: converter(linha[dePara.descricao_claeck], 'texto'),
-          codigo_fornecedor: converter(linha[dePara.codigo_fornecedor], 'texto'),
+          sku: converter(linha[dePara.sku], 'texto'),
+          loja: converter(linha[dePara.loja], 'texto'),
+          codigo_interno_fornecedor: converter(linha[dePara.codigo_interno_fornecedor], 'texto'),
           ean: converter(linha[dePara.ean], 'texto'),
+          codigo_fornecedor: converter(linha[dePara.codigo_fornecedor], 'texto'),
           descricao_fornecedor: converter(linha[dePara.descricao_fornecedor], 'texto'),
-          valor_custo: converter(linha[dePara.valor_custo], 'numero'),
-          valor_venda: converter(linha[dePara.valor_venda], 'numero'),
+          embalagem_venda: converter(linha[dePara.embalagem_venda], 'texto'),
+          embalagem_compra: converter(linha[dePara.embalagem_compra], 'texto'),
           quantidade_embalagem: converter(linha[dePara.quantidade_embalagem], 'numero'),
-        })).filter((l) => l.codigo_fornecedor || l.ean || l.descricao_fornecedor);
+        })).filter((l) => (l.sku || l.ean) && (l.codigo_fornecedor || l.descricao_fornecedor));
+
+        if (!linhas.length) throw new Error('Nenhuma linha válida no arquivo.');
+
+        // agrupa as linhas por fornecedor do arquivo
+        const porGrupo = new Map();
+        for (const l of linhas) {
+          const div = dividirDescricaoFornecedor(l.descricao_fornecedor);
+          const chave = l.codigo_fornecedor || normalizar(div.nome);
+          let g = porGrupo.get(chave);
+          if (!g) {
+            g = { codigo: l.codigo_fornecedor, cnpj: div.cnpj, nome: div.nome, linhas: [] };
+            porGrupo.set(chave, g);
+          }
+          g.linhas.push(l);
+          l.grupo = g;
+        }
+
+        grupos = [...porGrupo.values()].map((g) => ({
+          ...g,
+          existente: procurarFornecedor(g.codigo, g.cnpj, g.nome),
+        }));
+
+        const novos = grupos.filter((g) => !g.existente).length;
+        const lojas = [...new Set(linhas.map((l) => l.loja).filter(Boolean))];
 
         previa.innerHTML = `
-          <p class="sub"><strong>${linhas.length}</strong> linha(s) reconhecida(s).
-             Colunas lidas: ${Object.keys(dePara).join(', ')}.</p>
+          <p class="sub"><strong>${linhas.length}</strong> linha(s) reconhecida(s) ·
+            <strong>${grupos.length}</strong> fornecedor(es) no arquivo ·
+            <strong>${grupos.length - novos}</strong> já cadastrado(s) ·
+            <strong>${novos}</strong> novo(s) (serão criados).</p>
+          <p class="sub">Loja(s) do arquivo: ${lojas.length ? lojas.map(esc).join(' · ') : 'não informada'}.</p>
           <div class="tabela-rolagem" style="max-height:220px"><table>
-            <thead><tr><th>CÓD. CLAECK</th><th>DESCRIÇÃO</th><th>CÓD. FORNEC.</th>
-              <th>EAN</th><th>CUSTO</th><th>VENDA</th><th>QTD</th></tr></thead>
-            <tbody>${linhas.slice(0, 8).map((l) => `<tr>
-              <td class="mono">${esc(l.codigo_claeck || '—')}</td>
-              <td>${esc((l.descricao_fornecedor || '').slice(0, 48))}</td>
-              <td class="mono">${esc(l.codigo_fornecedor || '—')}</td>
-              <td class="mono">${esc(l.ean || '—')}</td>
-              <td class="num">${l.valor_custo ?? '—'}</td>
-              <td class="num">${l.valor_venda ?? '—'}</td>
-              <td class="num">${l.quantidade_embalagem ?? '—'}</td>
+            <thead><tr><th>CÓD. FORNEC.</th><th>FORNECEDOR (ARQUIVO)</th>
+              <th>SITUAÇÃO</th><th>ITENS</th></tr></thead>
+            <tbody>${grupos.slice(0, 10).map((g) => `<tr>
+              <td class="mono">${esc(g.codigo || '—')}</td>
+              <td>${esc(g.nome || '—')}</td>
+              <td>${g.existente ? 'já cadastrado' : 'novo — será criado'}</td>
+              <td class="num">${g.linhas.length}</td>
             </tr>`).join('')}</tbody>
-          </table></div>`;
+          </table></div>
+          ${grupos.length > 10 ? `<p class="sub">Mostrando 10 de ${grupos.length} fornecedores.</p>` : ''}`;
 
         botaoOk.disabled = !linhas.length;
       } catch (erro) {
@@ -462,13 +551,14 @@ export async function render(raiz, ctx) {
       }
     });
 
-    corpo.querySelector('#cancelar').addEventListener('click', fechar);
+    botaoCancelar.addEventListener('click', fechar);
     botaoOk.addEventListener('click', async () => {
+      if (botaoOk.textContent === 'Fechar') { fechar(); return; }
       botaoOk.disabled = true;
       botaoOk.textContent = 'Importando…';
       try {
-        // resolve produto_id pelo SKU ou EAN
-        const skus = [...new Set(linhas.map((l) => l.codigo_claeck).filter(Boolean))];
+        // 1) resolve produto_id pelo SKU ou EAN
+        const skus = [...new Set(linhas.map((l) => l.sku).filter(Boolean))];
         const eans = [...new Set(linhas.map((l) => l.ean).filter(Boolean))];
         const mapaSku = {};
         const mapaEan = {};
@@ -486,25 +576,83 @@ export async function render(raiz, ctx) {
           for (const p of data || []) mapaEan[p.ean] = p.id;
         }
 
-        const registros = linhas.map((l) => ({
-          ...l,
-          produto_id: mapaSku[l.codigo_claeck] || mapaEan[l.ean] || null,
-        }));
+        // 2) fornecedores: grava o código nos existentes, cria os novos
+        let criados = 0;
+        let codigosGravados = 0;
+        const idPorGrupo = new Map();
+        for (const g of grupos) {
+          if (g.existente) {
+            idPorGrupo.set(g, g.existente.id);
+            if (g.codigo && String(g.existente.codigo_fornecedor || '') !== String(g.codigo)) {
+              // eslint-disable-next-line no-await-in-loop
+              await atualizar('fornecedores', g.existente.id, { codigo_fornecedor: g.codigo });
+              g.existente.codigo_fornecedor = g.codigo;
+              codigosGravados += 1;
+            }
+          } else {
+            // eslint-disable-next-line no-await-in-loop
+            const novo = await criar('fornecedores', {
+              razao_social: g.nome || `FORNECEDOR ${g.codigo || ''}`.trim(),
+              nome_fantasia: g.nome || `FORNECEDOR ${g.codigo || ''}`.trim(),
+              cnpj_cpf: g.cnpj || null,
+              codigo_fornecedor: g.codigo || null,
+            });
+            fornecedores.push(novo);
+            idPorGrupo.set(g, novo.id);
+            criados += 1;
+          }
+        }
 
-        const { error: erroLimpeza } = await sb.from('preco_tabelado')
-          .delete().eq('fornecedor_id', atual.id);
-        if (erroLimpeza) throw new Error(erroLimpeza.message);
+        // 3) vínculos (fornecedor, produto), sem duplicar os já existentes
+        const pares = new Map();
+        let semProduto = 0;
+        for (const l of linhas) {
+          const produtoId = mapaSku[l.sku] || mapaEan[l.ean] || null;
+          if (!produtoId) { semProduto += 1; continue; }
+          const fornecedorId = idPorGrupo.get(l.grupo);
+          if (!fornecedorId) continue;
+          pares.set(`${fornecedorId}|${produtoId}`,
+            { fornecedor_id: fornecedorId, produto_id: produtoId });
+        }
 
-        for (let i = 0; i < registros.length; i += 300) {
+        const fornecedorIds = [...new Set([...pares.values()].map((p) => p.fornecedor_id))];
+        const existentes = new Set();
+        for (let i = 0; i < fornecedorIds.length; i += 200) {
           // eslint-disable-next-line no-await-in-loop
-          const { error } = await sb.from('preco_tabelado')
-            .insert(registros.slice(i, i + 300));
+          const { data } = await sb.from('produto_por_fornecedor')
+            .select('fornecedor_id, produto_id')
+            .in('fornecedor_id', fornecedorIds.slice(i, i + 200));
+          for (const v of data || []) existentes.add(`${v.fornecedor_id}|${v.produto_id}`);
+        }
+
+        const novos = [...pares.values()]
+          .filter((p) => !existentes.has(`${p.fornecedor_id}|${p.produto_id}`));
+        for (let i = 0; i < novos.length; i += 300) {
+          // eslint-disable-next-line no-await-in-loop
+          const { error } = await sb.from('produto_por_fornecedor')
+            .insert(novos.slice(i, i + 300));
           if (error) throw new Error(error.message);
         }
 
-        fechar();
-        ui.toast(`${registros.length} item(ns) importado(s).`);
-        await selecionar(atual);
+        for (const p of novos) {
+          (porFornecedor[p.fornecedor_id] = porFornecedor[p.fornecedor_id] || [])
+            .push({ id: 'novo', fornecedor_id: p.fornecedor_id, produto_id: p.produto_id });
+        }
+
+        previa.innerHTML = `
+          <p class="sub"><strong>Importação concluída.</strong></p>
+          <p class="sub">
+            ${criados} fornecedor(es) criado(s) ·
+            ${codigosGravados} código(s) de fornecedor gravado(s) ·
+            ${novos.length} vínculo(s) criado(s) ·
+            ${pares.size - novos.length} vínculo(s) já existente(s) ·
+            ${semProduto} linha(s) sem produto no cadastro.</p>`;
+        botaoOk.disabled = false;
+        botaoOk.textContent = 'Fechar';
+        botaoCancelar.hidden = true;
+        ui.toast('Importação concluída.');
+        if (atual) await selecionar(atual);
+        else desenharSugestoes();
       } catch (erro) {
         ui.toast(erro.message, 'erro');
         botaoOk.disabled = false;
@@ -514,6 +662,7 @@ export async function render(raiz, ctx) {
   }
 
   botaoImportar?.addEventListener('click', importarPlanilha);
+  botaoImportarGeral?.addEventListener('click', importarPlanilha);
   botaoTabelaImportar?.addEventListener('click', importarPlanilha);
 
   // ------------------------------------------------------------ adicionar produto
