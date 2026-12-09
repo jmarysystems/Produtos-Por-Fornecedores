@@ -58,22 +58,25 @@ export async function render(raiz, ctx) {
           ${podeEditar ? '<button type="button" class="botao-primario" id="adicionar" hidden>Adicionar produto</button>' : ''}
         </div>
       </div>
+      <div class="abas" id="abas-fornecedor" hidden>
+        <button type="button" class="aba ativa" data-aba="produtos">Produtos</button>
+        <button type="button" class="aba" data-aba="tabela">Preço Tabelado</button>
+      </div>
       <div id="produtos">
         ${ui.vazio('Pesquise o fornecedor pelo código ou pela descrição.')}
       </div>
-    </div>
-
-    <div class="cartao" id="cartao-tabela" hidden>
-      <div class="cartao-topo">
-        <h2>Preço Tabelado <span class="sub" id="tabela-contagem"></span></h2>
-        <div class="linha-acoes">
-          <button type="button" class="botao-pequeno" id="tabela-importar" hidden>
-            Importar planilha</button>
-          <button type="button" class="botao-pequeno botao-perigo" id="tabela-limpar" hidden>
-            Limpar tabela</button>
+      <div id="cartao-tabela" hidden>
+        <div class="cartao-topo">
+          <h2>Preço Tabelado <span class="sub" id="tabela-contagem"></span></h2>
+          <div class="linha-acoes">
+            <button type="button" class="botao-pequeno" id="tabela-importar" hidden>
+              Importar planilha</button>
+            <button type="button" class="botao-pequeno botao-perigo" id="tabela-limpar" hidden>
+              Limpar tabela</button>
+          </div>
         </div>
+        <div id="tabela-conteudo"></div>
       </div>
-      <div id="tabela-conteudo"></div>
     </div>`;
 
   const campoCodigo = raiz.querySelector('#busca-codigo');
@@ -92,6 +95,30 @@ export async function render(raiz, ctx) {
   const contagemTabela = raiz.querySelector('#tabela-contagem');
   const botaoTabelaImportar = raiz.querySelector('#tabela-importar');
   const botaoTabelaLimpar = raiz.querySelector('#tabela-limpar');
+  const abasFornecedor = raiz.querySelector('#abas-fornecedor');
+  const botoesAba = [...raiz.querySelectorAll('#abas-fornecedor .aba')];
+
+  // ------------------------------------------------------------ abas Produtos / Preço Tabelado
+  function atualizarAbas() {
+    const abaProdutos = botoesAba.find((b) => b.dataset.aba === 'produtos');
+    const abaTabela = botoesAba.find((b) => b.dataset.aba === 'tabela');
+    if (abaProdutos) abaProdutos.textContent = produtosAtuais.length ? `Produtos (${produtosAtuais.length})` : 'Produtos';
+    if (abaTabela) abaTabela.textContent = tabelaAtual.length ? `Preço Tabelado (${tabelaAtual.length})` : 'Preço Tabelado';
+  }
+
+  function mostrarAba(nome) {
+    for (const b of botoesAba) b.classList.toggle('ativa', b.dataset.aba === nome);
+    alvoProdutos.hidden = nome !== 'produtos';
+    cartaoTabela.hidden = nome !== 'tabela';
+    // Os botões do cabeçalho (adicionar/importar) pertencem à aba Produtos;
+    // a aba Preço Tabelado tem os próprios botões no painel.
+    if (botaoAdicionar) botaoAdicionar.hidden = nome !== 'produtos' || !atual;
+    if (botaoImportar) botaoImportar.hidden = nome !== 'produtos' || !atual;
+  }
+
+  for (const b of botoesAba) {
+    b.addEventListener('click', () => mostrarAba(b.dataset.aba));
+  }
 
   const digitos = (v) => String(v ?? '').replace(/\D/g, '');
 
@@ -167,7 +194,9 @@ export async function render(raiz, ctx) {
       tituloFornecedor.textContent = 'Nenhum fornecedor selecionado';
       if (botaoAdicionar) botaoAdicionar.hidden = true;
       if (botaoImportar) botaoImportar.hidden = true;
+      abasFornecedor.hidden = true;
       cartaoTabela.hidden = true;
+      alvoProdutos.hidden = false;
       alvoProdutos.innerHTML = ui.vazio('Pesquise o fornecedor pelo código ou pela descrição.');
       return;
     }
@@ -175,9 +204,9 @@ export async function render(raiz, ctx) {
     tituloFornecedor.textContent = `${fornecedor.cnpj_cpf || ''} ${fornecedor.razao_social || ''}`.trim();
     if (botaoAdicionar) botaoAdicionar.hidden = false;
     if (botaoImportar) botaoImportar.hidden = false;
+    abasFornecedor.hidden = false;
 
     alvoProdutos.innerHTML = '<p class="carregando">Carregando produtos…</p>';
-    cartaoTabela.hidden = false;
     conteudoTabela.innerHTML = '<p class="carregando">Carregando preço tabelado…</p>';
 
     const [produtos, tabela] = await Promise.all([
@@ -199,6 +228,8 @@ export async function render(raiz, ctx) {
 
     desenharProdutos();
     desenharTabela();
+    atualizarAbas();
+    mostrarAba('produtos');
 
     const podeEditarTabela = podeEditar;
     if (botaoTabelaImportar) botaoTabelaImportar.hidden = !podeEditarTabela;
