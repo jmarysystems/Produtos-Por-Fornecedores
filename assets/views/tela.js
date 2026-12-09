@@ -30,6 +30,7 @@ export async function render(raiz, ctx) {
         <h2>Produtos por Fornecedor</h2>
         <div class="linha-acoes">
           <span class="sub" id="contagem">${fornecedores.length} fornecedor(es)</span>
+          ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar-produtos-geral">Importar Planilha Produtos</button>' : ''}
           ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar-geral">Importar planilha Preço Tabelado</button>' : ''}
         </div>
       </div>
@@ -54,7 +55,7 @@ export async function render(raiz, ctx) {
       <div class="cartao-topo">
         <h2 id="titulo-fornecedor">Nenhum fornecedor selecionado</h2>
         <div class="linha-acoes">
-          ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar" hidden>Importar planilha Preço Tabelado</button>' : ''}
+          ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar" hidden>Importar Planilha Produtos</button>' : ''}
           ${podeEditar ? '<button type="button" class="botao-primario" id="adicionar" hidden>Adicionar produto</button>' : ''}
         </div>
       </div>
@@ -88,6 +89,7 @@ export async function render(raiz, ctx) {
   const botaoAdicionar = raiz.querySelector('#adicionar');
   const botaoImportar = raiz.querySelector('#importar');
   const botaoImportarGeral = raiz.querySelector('#importar-geral');
+  const botaoImportarProdutosGeral = raiz.querySelector('#importar-produtos-geral');
   const contagem = raiz.querySelector('#contagem');
 
   const cartaoTabela = raiz.querySelector('#cartao-tabela');
@@ -121,6 +123,13 @@ export async function render(raiz, ctx) {
   }
 
   const digitos = (v) => String(v ?? '').replace(/\D/g, '');
+
+  // "14 - NORSA REFRIGERANTES S.A": código do fornecedor antes do nome.
+  function nomeFornecedor(f) {
+    const nome = f.razao_social || f.nome_fantasia || '';
+    const codigo = String(f.codigo_fornecedor || '').trim();
+    return codigo ? `${codigo} - ${nome}` : nome;
+  }
 
   // ------------------------------------------------------------ busca de fornecedor
   function filtrar() {
@@ -169,7 +178,7 @@ export async function render(raiz, ctx) {
         <tbody>
           ${encontrados.map((f) => `<tr>
             <td class="mono">${esc(f.cnpj_cpf || '—')}</td>
-            <td>${esc(f.razao_social || '')}</td>
+            <td>${esc(nomeFornecedor(f))}</td>
             <td>${(porFornecedor[f.id] || []).length}</td>
             <td><button type="button" class="botao-pequeno"
                   data-escolher="${esc(f.id)}">Ver produtos</button></td>
@@ -201,7 +210,7 @@ export async function render(raiz, ctx) {
       return;
     }
 
-    tituloFornecedor.textContent = `${fornecedor.cnpj_cpf || ''} ${fornecedor.razao_social || ''}`.trim();
+    tituloFornecedor.textContent = nomeFornecedor(fornecedor);
     if (botaoAdicionar) botaoAdicionar.hidden = false;
     if (botaoImportar) botaoImportar.hidden = false;
     abasFornecedor.hidden = false;
@@ -212,7 +221,7 @@ export async function render(raiz, ctx) {
     const [produtos, tabela] = await Promise.all([
       sb.from('produto_por_fornecedor')
         .select('id, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
-          + 'arm_categorias(descricao), arm_marcas(descricao))')
+          + 'categoria_id, marca_id, arm_categorias(descricao), arm_marcas(descricao))')
         .eq('fornecedor_id', fornecedor.id)
         .order('id', { ascending: true })
         .limit(500),
@@ -259,7 +268,7 @@ export async function render(raiz, ctx) {
       <div class="sub" style="margin-bottom:8px">${filtrados.length} produto(s) deste fornecedor</div>
       <div class="tabela-rolagem"><table>
         <thead><tr><th>SKU</th><th>EAN</th><th>Descrição</th><th>Un.</th>
-          <th>Categoria</th><th>Marca</th><th>Ativo</th><th></th></tr></thead>
+          <th>Categoria</th><th>Marca</th><th>Editar</th><th></th></tr></thead>
         <tbody>
           ${filtrados.map((v) => {
             const p = v.produtos || {};
@@ -270,9 +279,10 @@ export async function render(raiz, ctx) {
               <td>${esc(p.unidade || '—')}</td>
               <td>${esc(p.arm_categorias?.descricao || '—')}</td>
               <td>${esc(p.arm_marcas?.descricao || '—')}</td>
-              <td>${p.ativo === false
-                ? ui.badge('inativo', 'vermelho')
-                : ui.badge('ativo', 'verde')}</td>
+              <td>${podeEditar
+                ? `<button type="button" class="botao-pequeno"
+                     data-editar-produto="${esc(p.id)}">Editar</button>`
+                : ''}</td>
               <td class="acoes">${podeEditar
                 ? `<button type="button" class="botao-pequeno botao-perigo"
                      data-remover="${esc(v.id)}">Remover</button>`
@@ -289,6 +299,13 @@ export async function render(raiz, ctx) {
           ui.toast('Vínculo removido.');
           await selecionar(atual);
         } catch (erro) { ui.toast(erro.message, 'erro'); }
+      });
+    }
+
+    for (const b of alvoProdutos.querySelectorAll('[data-editar-produto]')) {
+      b.addEventListener('click', () => {
+        const vinculo = filtrados.find((v) => (v.produtos || {}).id === b.dataset.editarProduto);
+        if (vinculo) editarProduto(vinculo.produtos);
       });
     }
   }
@@ -323,7 +340,7 @@ export async function render(raiz, ctx) {
         <thead><tr>
           <th>CÓD. CLAECK</th><th>DESCRIÇÃO DO CLAECK</th>
           <th>CÓD. FORNECEDOR</th><th>EAN</th><th>DESCRIÇÃO DO FORNECEDOR</th>
-          <th>CUSTO UNIT.</th><th>VENDA TABELA</th><th>QTD EMB.</th>
+          <th>CUSTO UNIT.</th><th>VENDA TABELA</th><th>QTD EMB.</th><th>Editar</th>
         </tr></thead>
         <tbody>
           ${linhas.map((l) => `<tr>
@@ -335,6 +352,10 @@ export async function render(raiz, ctx) {
             <td class="num">${l.valor_custo == null ? '—' : ui.num(l.valor_custo, 2)}</td>
             <td class="num">${l.valor_venda == null ? '—' : ui.num(l.valor_venda, 2)}</td>
             <td class="num">${l.quantidade_embalagem == null ? '—' : ui.num(l.quantidade_embalagem, 0)}</td>
+            <td>${podeEditar
+              ? `<button type="button" class="botao-pequeno"
+                   data-editar-tabela="${esc(l.id)}">Editar</button>`
+              : ''}</td>
           </tr>`).join('')}
         </tbody>
       </table></div>`;
@@ -347,6 +368,13 @@ export async function render(raiz, ctx) {
       const novo = conteudoTabela.querySelector('#tabela-filtro');
       if (novo) { novo.focus(); novo.setSelectionRange(posicao, posicao); }
     });
+
+    for (const b of conteudoTabela.querySelectorAll('[data-editar-tabela]')) {
+      b.addEventListener('click', () => {
+        const linha = tabelaAtual.find((l) => String(l.id) === b.dataset.editarTabela);
+        if (linha) editarTabela(linha);
+      });
+    }
   }
 
   botaoTabelaLimpar?.addEventListener('click', async () => {
@@ -361,6 +389,133 @@ export async function render(raiz, ctx) {
       ui.toast('Preço tabelado removido.');
     } catch (erro) { ui.toast(erro.message, 'erro'); }
   });
+
+  // ------------------------------------------------------------ editar produto
+  async function editarProduto(produto) {
+    if (!produto) return;
+    let categorias = [];
+    let marcas = [];
+    try {
+      [categorias, marcas] = await Promise.all([
+        listarTudo('arm_categorias', { ordem: 'descricao' }),
+        listarTudo('arm_marcas', { ordem: 'descricao' }),
+      ]);
+    } catch (erro) { ui.toast(erro.message, 'erro'); return; }
+
+    const { fechar, corpo } = ui.modal({
+      titulo: `Editar produto — ${produto.sku || ''}`,
+      largura: '560px',
+      corpo: `
+        <form id="form-editar-produto">
+          ${ui.campoTexto('Descrição', 'descricao', produto.descricao || '', { obrigatorio: true })}
+          ${ui.campoTexto('EAN', 'ean', produto.ean || '')}
+          ${ui.campoTexto('Unidade', 'unidade', produto.unidade || '')}
+          ${ui.campoSelect('Categoria', 'categoria_id',
+            categorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
+            produto.categoria_id, { vazio: '— sem categoria —' })}
+          ${ui.campoSelect('Marca', 'marca_id',
+            marcas.map((m) => ({ valor: m.id, rotulo: m.descricao })),
+            produto.marca_id, { vazio: '— sem marca —' })}
+          <label class="campo"><span>Ativo</span>
+            <select name="ativo">
+              <option value="sim" ${produto.ativo !== false ? 'selected' : ''}>Sim</option>
+              <option value="nao" ${produto.ativo === false ? 'selected' : ''}>Não</option>
+            </select></label>
+          <div class="linha-acoes" style="margin-top:12px">
+            <button type="submit" class="botao-primario" id="ok">Salvar</button>
+            <button type="button" id="cancelar">Cancelar</button>
+          </div>
+        </form>`,
+    });
+
+    const form = corpo.querySelector('#form-editar-produto');
+    corpo.querySelector('#cancelar').addEventListener('click', fechar);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const dados = ui.dadosDoForm(form);
+      if (!dados.descricao) return ui.toast('Informe a descrição.', 'erro');
+      const botaoOk = corpo.querySelector('#ok');
+      botaoOk.disabled = true;
+      try {
+        await atualizar('produtos', produto.id, {
+          descricao: dados.descricao,
+          ean: dados.ean || null,
+          unidade: dados.unidade || 'un',
+          categoria_id: dados.categoria_id || null,
+          marca_id: dados.marca_id || null,
+          ativo: dados.ativo === 'sim',
+        });
+        fechar();
+        ui.toast('Produto atualizado.');
+        await selecionar(atual);
+      } catch (erro) {
+        ui.toast(erro.message, 'erro');
+        botaoOk.disabled = false;
+      }
+    });
+  }
+
+  // ------------------------------------------------------------ editar preço tabelado
+  function editarTabela(linha) {
+    if (!linha) return;
+
+    const numero = (v) => {
+      if (v === null || v === undefined || String(v).trim() === '') return null;
+      const n = Number(String(v).trim().replace(/\s/g, '').replace(/\./g, '').replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    };
+
+    const { fechar, corpo } = ui.modal({
+      titulo: 'Editar preço tabelado',
+      largura: '560px',
+      corpo: `
+        <form id="form-editar-tabela">
+          ${ui.campoTexto('Cód. Claeck', 'codigo_claeck', linha.codigo_claeck || '')}
+          ${ui.campoTexto('Descrição do Claeck', 'descricao_claeck', linha.descricao_claeck || '')}
+          ${ui.campoTexto('Cód. Fornecedor', 'codigo_fornecedor', linha.codigo_fornecedor || '')}
+          ${ui.campoTexto('EAN', 'ean', linha.ean || '')}
+          ${ui.campoTexto('Descrição do Fornecedor', 'descricao_fornecedor', linha.descricao_fornecedor || '')}
+          ${ui.campoTexto('Custo unit.', 'valor_custo', linha.valor_custo ?? '')}
+          ${ui.campoTexto('Venda tabela', 'valor_venda', linha.valor_venda ?? '')}
+          ${ui.campoTexto('Qtd. embalagem', 'quantidade_embalagem', linha.quantidade_embalagem ?? '')}
+          <div class="linha-acoes" style="margin-top:12px">
+            <button type="submit" class="botao-primario" id="ok">Salvar</button>
+            <button type="button" id="cancelar">Cancelar</button>
+          </div>
+        </form>`,
+    });
+
+    const form = corpo.querySelector('#form-editar-tabela');
+    corpo.querySelector('#cancelar').addEventListener('click', fechar);
+    form.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const dados = ui.dadosDoForm(form);
+      const botaoOk = corpo.querySelector('#ok');
+      botaoOk.disabled = true;
+      try {
+        const patch = {
+          codigo_claeck: dados.codigo_claeck || null,
+          descricao_claeck: dados.descricao_claeck || null,
+          codigo_fornecedor: dados.codigo_fornecedor || null,
+          ean: dados.ean || null,
+          descricao_fornecedor: dados.descricao_fornecedor || null,
+          valor_custo: numero(dados.valor_custo),
+          valor_venda: numero(dados.valor_venda),
+          quantidade_embalagem: numero(dados.quantidade_embalagem),
+        };
+        await atualizar('preco_tabelado', linha.id, patch);
+        Object.assign(linha, patch);
+        fechar();
+        ui.toast('Preço tabelado atualizado.');
+        const termo = conteudoTabela.querySelector('#tabela-filtro')?.value || '';
+        desenharTabela(termo);
+        atualizarAbas();
+      } catch (erro) {
+        ui.toast(erro.message, 'erro');
+        botaoOk.disabled = false;
+      }
+    });
+  }
 
   // ------------------------------------------------------------ importar planilha
   async function importarPlanilha() {
@@ -692,9 +847,203 @@ export async function render(raiz, ctx) {
     });
   }
 
+  // ------------------------------------------------------------ importar preço tabelado
+  // Restaura a importação original da tabela Preço Tabelado (anterior à
+  // importação 160027): substitui os itens do fornecedor selecionado.
+  async function importarPlanilhaTabela() {
+    if (!atual) {
+      ui.toast('Selecione um fornecedor antes de importar o Preço Tabelado.', 'erro');
+      return;
+    }
+
+    const { fechar, corpo } = ui.modal({
+      titulo: 'Importar planilha — Preço Tabelado',
+      largura: '760px',
+      corpo: `
+        <p class="sub" style="margin-top:0">
+          Aceita <strong>.xlsx</strong>, <strong>.xls</strong> ou <strong>.csv</strong>.
+          Colunas esperadas: CÓDIGO INTERNO DO CLAECK, DESCRIÇÃO DO CLAECK,
+          CÓDIGO INTERNO DO FORNECEDOR, EAN, DESCRIÇÃO DO FORNECEDOR,
+          VALOR CUSTO UNITÁRIO, VALOR VENDA UNITÁRIO TABELA, QUANTIDADE POR EMBALAGEM.<br>
+          A importação <strong>substitui</strong> os itens atuais deste fornecedor
+          na tabela Preço Tabelado.
+        </p>
+        <label class="campo"><span>Arquivo</span>
+          <input type="file" id="arquivo" accept=".xlsx,.xls,.csv"></label>
+        <div id="previa" style="margin-top:10px"></div>
+        <div class="linha-acoes" style="margin-top:12px">
+          <button type="button" class="botao-primario" id="ok" disabled>Importar</button>
+          <button type="button" id="cancelar">Cancelar</button>
+        </div>`,
+    });
+
+    const campoArquivo = corpo.querySelector('#arquivo');
+    const previa = corpo.querySelector('#previa');
+    const botaoOk = corpo.querySelector('#ok');
+    let linhas = [];
+
+    const mapaColunas = {
+      'CÓDIGO INTERNO DO CLAECK': 'codigo_claeck',
+      'DESCRIÇÃO DO CLAECK': 'descricao_claeck',
+      'CÓDIGO INTERNO DO FORNECEDOR': 'codigo_fornecedor',
+      EAN: 'ean',
+      'DESCRIÇÃO DO FORNECEDOR': 'descricao_fornecedor',
+      'VALOR CUSTO UNITÁRIO': 'valor_custo',
+      'VALOR VENDA UNITÁRIO TABELA': 'valor_venda',
+      'QUANTIDADE POR EMBALAGEM': 'quantidade_embalagem',
+    };
+
+    const normalizar = (v) => String(v ?? '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/\s+/g, ' ').trim().toUpperCase();
+
+    function converter(v, tipo) {
+      if (v === null || v === undefined || v === '') return null;
+      if (tipo === 'texto') {
+        const t = String(v).trim();
+        return t || null;
+      }
+      if (typeof v === 'number') return v;
+      const t = String(v).trim().replace(/\s/g, '').replace(/\./g, '').replace(',', '.');
+      const n = Number(t);
+      return Number.isFinite(n) ? n : null;
+    }
+
+    async function lerArquivo(arquivo) {
+      const nome = arquivo.name.toLowerCase();
+
+      if (nome.endsWith('.csv')) {
+        const texto = await arquivo.text();
+        const separador = texto.split('\n')[0].includes(';') ? ';' : ',';
+        const partes = texto.split(/\r?\n/).filter((l) => l.trim());
+        const cabecalho = partes[0].split(separador).map((c) => c.replace(/^"|"$/g, ''));
+        return partes.slice(1).map((linha) => {
+          const colunas = linha.split(separador).map((c) => c.replace(/^"|"$/g, ''));
+          const obj = {};
+          cabecalho.forEach((c, i) => { obj[c] = colunas[i]; });
+          return obj;
+        });
+      }
+
+      const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.mjs');
+      const buffer = await arquivo.arrayBuffer();
+      const livro = XLSX.read(buffer, { type: 'array' });
+      const primeira = livro.Sheets[livro.SheetNames[0]];
+      return XLSX.utils.sheet_to_json(primeira, { defval: '', raw: true });
+    }
+
+    campoArquivo.addEventListener('change', async () => {
+      const arquivo = campoArquivo.files && campoArquivo.files[0];
+      if (!arquivo) return;
+
+      previa.innerHTML = '<p class="sub">Lendo arquivo…</p>';
+      botaoOk.disabled = true;
+
+      try {
+        const brutos = await lerArquivo(arquivo);
+        if (!brutos.length) throw new Error('A planilha está vazia.');
+
+        const chaves = Object.keys(brutos[0]);
+        const dePara = {};
+        for (const [esperado, campo] of Object.entries(mapaColunas)) {
+          const achado = chaves.find((c) => normalizar(c) === normalizar(esperado));
+          if (achado) dePara[campo] = achado;
+        }
+
+        if (!Object.keys(dePara).length) {
+          throw new Error('Não encontrei as colunas esperadas na primeira linha.');
+        }
+
+        linhas = brutos.map((linha) => ({
+          fornecedor_id: atual.id,
+          codigo_claeck: converter(linha[dePara.codigo_claeck], 'texto'),
+          descricao_claeck: converter(linha[dePara.descricao_claeck], 'texto'),
+          codigo_fornecedor: converter(linha[dePara.codigo_fornecedor], 'texto'),
+          ean: converter(linha[dePara.ean], 'texto'),
+          descricao_fornecedor: converter(linha[dePara.descricao_fornecedor], 'texto'),
+          valor_custo: converter(linha[dePara.valor_custo], 'numero'),
+          valor_venda: converter(linha[dePara.valor_venda], 'numero'),
+          quantidade_embalagem: converter(linha[dePara.quantidade_embalagem], 'numero'),
+        })).filter((l) => l.codigo_fornecedor || l.ean || l.descricao_fornecedor);
+
+        previa.innerHTML = `
+          <p class="sub"><strong>${linhas.length}</strong> linha(s) reconhecida(s).
+             Colunas lidas: ${Object.keys(dePara).join(', ')}.</p>
+          <div class="tabela-rolagem" style="max-height:220px"><table>
+            <thead><tr><th>CÓD. CLAECK</th><th>DESCRIÇÃO</th><th>CÓD. FORNEC.</th>
+              <th>EAN</th><th>CUSTO</th><th>VENDA</th><th>QTD</th></tr></thead>
+            <tbody>${linhas.slice(0, 8).map((l) => `<tr>
+              <td class="mono">${esc(l.codigo_claeck || '—')}</td>
+              <td>${esc((l.descricao_fornecedor || '').slice(0, 48))}</td>
+              <td class="mono">${esc(l.codigo_fornecedor || '—')}</td>
+              <td class="mono">${esc(l.ean || '—')}</td>
+              <td class="num">${l.valor_custo ?? '—'}</td>
+              <td class="num">${l.valor_venda ?? '—'}</td>
+              <td class="num">${l.quantidade_embalagem ?? '—'}</td>
+            </tr>`).join('')}</tbody>
+          </table></div>`;
+
+        botaoOk.disabled = !linhas.length;
+      } catch (erro) {
+        previa.innerHTML = `<p class="sub" style="color:#b3261e">${esc(erro.message)}</p>`;
+      }
+    });
+
+    corpo.querySelector('#cancelar').addEventListener('click', fechar);
+    botaoOk.addEventListener('click', async () => {
+      botaoOk.disabled = true;
+      botaoOk.textContent = 'Importando…';
+      try {
+        // resolve produto_id pelo SKU ou EAN
+        const skus = [...new Set(linhas.map((l) => l.codigo_claeck).filter(Boolean))];
+        const eans = [...new Set(linhas.map((l) => l.ean).filter(Boolean))];
+        const mapaSku = {};
+        const mapaEan = {};
+
+        for (let i = 0; i < skus.length; i += 200) {
+          // eslint-disable-next-line no-await-in-loop
+          const { data } = await sb.from('produtos')
+            .select('id, sku').in('sku', skus.slice(i, i + 200));
+          for (const p of data || []) mapaSku[p.sku] = p.id;
+        }
+        for (let i = 0; i < eans.length; i += 200) {
+          // eslint-disable-next-line no-await-in-loop
+          const { data } = await sb.from('produtos')
+            .select('id, ean').in('ean', eans.slice(i, i + 200));
+          for (const p of data || []) mapaEan[p.ean] = p.id;
+        }
+
+        const registros = linhas.map((l) => ({
+          ...l,
+          produto_id: mapaSku[l.codigo_claeck] || mapaEan[l.ean] || null,
+        }));
+
+        const { error: erroLimpeza } = await sb.from('preco_tabelado')
+          .delete().eq('fornecedor_id', atual.id);
+        if (erroLimpeza) throw new Error(erroLimpeza.message);
+
+        for (let i = 0; i < registros.length; i += 300) {
+          // eslint-disable-next-line no-await-in-loop
+          const { error } = await sb.from('preco_tabelado')
+            .insert(registros.slice(i, i + 300));
+          if (error) throw new Error(error.message);
+        }
+
+        fechar();
+        ui.toast(`${registros.length} item(ns) importado(s).`);
+        await selecionar(atual);
+      } catch (erro) {
+        ui.toast(erro.message, 'erro');
+        botaoOk.disabled = false;
+        botaoOk.textContent = 'Importar';
+      }
+    });
+  }
+
   botaoImportar?.addEventListener('click', importarPlanilha);
-  botaoImportarGeral?.addEventListener('click', importarPlanilha);
-  botaoTabelaImportar?.addEventListener('click', importarPlanilha);
+  botaoImportarProdutosGeral?.addEventListener('click', importarPlanilha);
+  botaoImportarGeral?.addEventListener('click', importarPlanilhaTabela);
+  botaoTabelaImportar?.addEventListener('click', importarPlanilhaTabela);
 
   // ------------------------------------------------------------ adicionar produto
   botaoAdicionar?.addEventListener('click', () => {
