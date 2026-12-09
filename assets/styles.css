@@ -428,3 +428,9 @@ input[type="checkbox"], input[type="radio"] { width: auto; }
 .lista-usuarios .doc { color: var(--texto-suave); font-size: .8rem; }
 .duas-colunas { display: grid; grid-template-columns: 320px 1fr; gap: 18px; align-items: start; }
 @media (max-width: 860px) { .duas-colunas { grid-template-columns: 1fr; } }
+
+/* ---------- abas (fornecedor: Produtos / Preço Tabelado) ---------- */
+.abas { display: flex; gap: 4px; border-bottom: 1px solid var(--borda); margin: 2px 0 14px; }
+.aba { appearance: none; border: 0; background: transparent; padding: 8px 14px; font: inherit; font-size: .95rem; font-weight: 600; color: var(--texto-suave); cursor: pointer; border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.aba:hover { color: var(--texto); }
+.aba.ativa { color: var(--azul); border-bottom-color: var(--azul); }
