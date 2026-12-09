@@ -57,6 +57,7 @@ export async function render(raiz, ctx) {
       <div class="cartao-topo">
         <h2 id="titulo-fornecedor">Nenhum fornecedor selecionado</h2>
         <div class="linha-acoes">
+          <button type="button" class="botao-pequeno" id="exportar-produtos" hidden>Exportar Planilha</button>
           ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar" hidden>Importar Planilha Produtos</button>' : ''}
           ${podeEditar ? '<button type="button" class="botao-primario" id="adicionar" hidden>Adicionar produto</button>' : ''}
         </div>
@@ -72,10 +73,12 @@ export async function render(raiz, ctx) {
         <div class="cartao-topo">
           <h2>Preço Tabelado <span class="sub" id="tabela-contagem"></span></h2>
           <div class="linha-acoes">
+            <button type="button" class="botao-pequeno" id="tabela-exportar" hidden>
+              Exportar Planilha</button>
             <button type="button" class="botao-pequeno" id="tabela-importar" hidden>
               Importar planilha</button>
             <button type="button" class="botao-pequeno botao-perigo" id="tabela-limpar" hidden>
-              Limpar tabela</button>
+              Excluir Tabela</button>
           </div>
         </div>
         <div id="tabela-conteudo"></div>
@@ -90,6 +93,7 @@ export async function render(raiz, ctx) {
   const tituloFornecedor = raiz.querySelector('#titulo-fornecedor');
   const botaoAdicionar = raiz.querySelector('#adicionar');
   const botaoImportar = raiz.querySelector('#importar');
+  const botaoExportarProdutos = raiz.querySelector('#exportar-produtos');
   const botaoImportarGeral = raiz.querySelector('#importar-geral');
   const botaoImportarProdutosGeral = raiz.querySelector('#importar-produtos-geral');
   const contagem = raiz.querySelector('#contagem');
@@ -99,6 +103,7 @@ export async function render(raiz, ctx) {
   const contagemTabela = raiz.querySelector('#tabela-contagem');
   const botaoTabelaImportar = raiz.querySelector('#tabela-importar');
   const botaoTabelaLimpar = raiz.querySelector('#tabela-limpar');
+  const botaoTabelaExportar = raiz.querySelector('#tabela-exportar');
   const abasFornecedor = raiz.querySelector('#abas-fornecedor');
   const botoesAba = [...raiz.querySelectorAll('#abas-fornecedor .aba')];
 
@@ -148,10 +153,11 @@ export async function render(raiz, ctx) {
     for (const b of botoesAba) b.classList.toggle('ativa', b.dataset.aba === nome);
     alvoProdutos.hidden = nome !== 'produtos';
     cartaoTabela.hidden = nome !== 'tabela';
-    // Os botões do cabeçalho (adicionar/importar) pertencem à aba Produtos;
-    // a aba Preço Tabelado tem os próprios botões no painel.
+    // Os botões do cabeçalho (exportar/importar/adicionar) pertencem à aba
+    // Produtos; a aba Preço Tabelado tem os próprios botões no painel.
     if (botaoAdicionar) botaoAdicionar.hidden = nome !== 'produtos' || !atual;
     if (botaoImportar) botaoImportar.hidden = nome !== 'produtos' || !atual;
+    if (botaoExportarProdutos) botaoExportarProdutos.hidden = nome !== 'produtos' || !atual;
   }
 
   for (const b of botoesAba) {
@@ -252,6 +258,7 @@ export async function render(raiz, ctx) {
       tituloFornecedor.textContent = 'Nenhum fornecedor selecionado';
       if (botaoAdicionar) botaoAdicionar.hidden = true;
       if (botaoImportar) botaoImportar.hidden = true;
+      if (botaoExportarProdutos) botaoExportarProdutos.hidden = true;
       abasFornecedor.hidden = true;
       cartaoTabela.hidden = true;
       alvoProdutos.hidden = false;
@@ -262,6 +269,7 @@ export async function render(raiz, ctx) {
     tituloFornecedor.textContent = nomeFornecedor(fornecedor);
     if (botaoAdicionar) botaoAdicionar.hidden = false;
     if (botaoImportar) botaoImportar.hidden = false;
+    if (botaoExportarProdutos) botaoExportarProdutos.hidden = false;
     abasFornecedor.hidden = false;
 
     alvoProdutos.innerHTML = '<p class="carregando">Carregando produtos…</p>';
@@ -298,6 +306,7 @@ export async function render(raiz, ctx) {
     const podeEditarTabela = podeEditar;
     if (botaoTabelaImportar) botaoTabelaImportar.hidden = !podeEditarTabela;
     if (botaoTabelaLimpar) botaoTabelaLimpar.hidden = !podeEditarTabela || !tabelaAtual.length;
+    if (botaoTabelaExportar) botaoTabelaExportar.hidden = !tabelaAtual.length;
   }
 
   // ------------------------------------------------------------ produtos do fornecedor
@@ -373,19 +382,24 @@ export async function render(raiz, ctx) {
   }
 
   // ------------------------------------------------------------ preço tabelado
-  function desenharTabela(termo = '') {
+  function filtrarTabela(termo) {
     const t = termo.trim().toLowerCase();
-    const linhas = t
+    return t
       ? tabelaAtual.filter((l) => `${l.codigo_claeck || ''} ${l.descricao_claeck || ''} `
         + `${l.codigo_fornecedor || ''} ${l.ean || ''} ${l.descricao_fornecedor || ''}`
         .toLowerCase().includes(t))
       : tabelaAtual;
+  }
+
+  function desenharTabela(termo = '') {
+    const linhas = filtrarTabela(termo);
 
     contagemTabela.textContent = tabelaAtual.length
       ? `· ${tabelaAtual.length} item(ns) importado(s)`
       : '· nenhum item importado';
 
     if (botaoTabelaLimpar) botaoTabelaLimpar.hidden = !podeEditar || !tabelaAtual.length;
+    if (botaoTabelaExportar) botaoTabelaExportar.hidden = !tabelaAtual.length;
 
     if (!tabelaAtual.length) {
       conteudoTabela.innerHTML = ui.vazio(
@@ -451,6 +465,71 @@ export async function render(raiz, ctx) {
       ui.toast('Preço tabelado removido.');
     } catch (erro) { ui.toast(erro.message, 'erro'); }
   });
+
+  // ------------------------------------------------------------ exportar planilha
+  function nomeArquivoExportacao(tipo) {
+    const codigo = String(atual?.codigo_fornecedor || atual?.id || '').trim();
+    const nome = String(atual?.razao_social || atual?.nome_fantasia || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^A-Za-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40);
+    const data = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    return `${tipo}-${codigo || 'fornecedor'}${nome ? `-${nome}` : ''}-${data}.xlsx`;
+  }
+
+  async function exportarXlsx(nomeArquivo, cabecalho, linhas) {
+    const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.mjs');
+    const planilha = XLSX.utils.aoa_to_sheet([cabecalho, ...linhas]);
+    const livro = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(livro, planilha, 'Dados');
+    XLSX.writeFile(livro, nomeArquivo);
+  }
+
+  // Exporta TODOS os vínculos do fornecedor (não só os 500 da tabela),
+  // respeitando o filtro de situação da tela.
+  async function exportarProdutos() {
+    if (!atual) return;
+    try {
+      const vinculos = await listarTudo('produto_por_fornecedor', {
+        select: 'id, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
+          + 'arm_categorias(descricao), arm_marcas(descricao))',
+        eq: { fornecedor_id: atual.id },
+      });
+      const situacao = campoSituacao.value;
+      const linhas = vinculos.filter((v) => {
+        const p = v.produtos || {};
+        if (situacao === 'ativo') return p.ativo !== false;
+        if (situacao === 'inativo') return p.ativo === false;
+        return true;
+      }).map((v) => {
+        const p = v.produtos || {};
+        return [p.sku || '', p.ean || '', p.descricao || '', p.unidade || '',
+          p.arm_categorias?.descricao || '', p.arm_marcas?.descricao || '',
+          p.ativo === false ? 'Não' : 'Sim'];
+      });
+      if (!linhas.length) return ui.toast('Nenhum produto para exportar.', 'erro');
+      await exportarXlsx(nomeArquivoExportacao('produtos'),
+        ['SKU', 'EAN', 'Descrição', 'Un.', 'Categoria', 'Marca', 'Ativo'], linhas);
+      ui.toast(`${linhas.length} produto(s) exportado(s).`);
+    } catch (erro) { ui.toast(erro.message, 'erro'); }
+  }
+
+  // Exporta o preço tabelado exibido (respeita o filtro digitado na tela).
+  async function exportarTabela() {
+    if (!atual) return;
+    try {
+      const termo = conteudoTabela.querySelector('#tabela-filtro')?.value || '';
+      const linhas = filtrarTabela(termo).map((l) => [
+        l.codigo_claeck || '', l.descricao_claeck || '', l.codigo_fornecedor || '',
+        l.ean || '', l.descricao_fornecedor || '',
+        l.valor_custo ?? '', l.valor_venda ?? '', l.quantidade_embalagem ?? '',
+      ]);
+      if (!linhas.length) return ui.toast('Nenhum item para exportar.', 'erro');
+      await exportarXlsx(nomeArquivoExportacao('preco-tabelado'),
+        ['CÓD. CLAECK', 'DESCRIÇÃO DO CLAECK', 'CÓD. FORNECEDOR', 'EAN',
+          'DESCRIÇÃO DO FORNECEDOR', 'CUSTO UNIT.', 'VENDA TABELA', 'QTD EMB.'], linhas);
+      ui.toast(`${linhas.length} item(ns) exportado(s).`);
+    } catch (erro) { ui.toast(erro.message, 'erro'); }
+  }
 
   // ------------------------------------------------------------ editar produto
   // Modal com duas abas: "Produto" (cadastro em produtos) e
@@ -1188,6 +1267,8 @@ export async function render(raiz, ctx) {
   botaoImportarProdutosGeral?.addEventListener('click', importarPlanilha);
   botaoImportarGeral?.addEventListener('click', importarPlanilhaTabela);
   botaoTabelaImportar?.addEventListener('click', importarPlanilhaTabela);
+  botaoExportarProdutos?.addEventListener('click', exportarProdutos);
+  botaoTabelaExportar?.addEventListener('click', exportarTabela);
 
   // ------------------------------------------------------------ adicionar produto
   botaoAdicionar?.addEventListener('click', async () => {
