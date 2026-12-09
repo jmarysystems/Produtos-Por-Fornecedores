@@ -495,6 +495,14 @@ export async function render(raiz, ctx) {
         eq: { fornecedor_id: atual.id },
       });
       const situacao = campoSituacao.value;
+      // Mesma ordem e mesmos nomes de coluna da importação, para o arquivo
+      // exportado poder voltar pela importação: o código do produto no
+      // fornecedor e a qtd. por embalagem vêm do Preço Tabelado.
+      const porProduto = new Map(
+        tabelaAtual.filter((l) => l.produto_id).map((l) => [l.produto_id, l]),
+      );
+      const codigoFornecedor = atual.codigo_fornecedor || '';
+      const nomeFornecedor = atual.razao_social || atual.nome_fantasia || '';
       const linhas = vinculos.filter((v) => {
         const p = v.produtos || {};
         if (situacao === 'ativo') return p.ativo !== false;
@@ -502,13 +510,17 @@ export async function render(raiz, ctx) {
         return true;
       }).map((v) => {
         const p = v.produtos || {};
-        return [p.sku || '', p.ean || '', p.descricao || '', p.unidade || '',
-          p.arm_categorias?.descricao || '', p.arm_marcas?.descricao || '',
-          p.ativo === false ? 'Não' : 'Sim'];
+        const tab = porProduto.get(p.id);
+        return [p.sku || '', p.descricao || '', tab?.codigo_fornecedor || '',
+          p.ean || '', codigoFornecedor, nomeFornecedor, p.unidade || '', '',
+          tab?.quantidade_embalagem ?? ''];
       });
       if (!linhas.length) return ui.toast('Nenhum produto para exportar.', 'erro');
       await exportarXlsx(nomeArquivoExportacao('produtos'),
-        ['SKU', 'EAN', 'Descrição', 'Un.', 'Categoria', 'Marca', 'Ativo'], linhas);
+        ['CÓDIGO INTERNO DA LOJA', 'DESCRIÇÃO DA LOJA',
+          'CÓDIGO INTERNO DO FORNECEDOR', 'EAN', 'CÓDIGO DO FORNECEDOR',
+          'DESCRIÇÃO DO FORNECEDOR', 'EMBALAGEM VENDA', 'EMBALAGEM COMPRA',
+          'QUANTIDADE POR EMBALAGEM'], linhas);
       ui.toast(`${linhas.length} produto(s) exportado(s).`);
     } catch (erro) { ui.toast(erro.message, 'erro'); }
   }
@@ -525,8 +537,10 @@ export async function render(raiz, ctx) {
       ]);
       if (!linhas.length) return ui.toast('Nenhum item para exportar.', 'erro');
       await exportarXlsx(nomeArquivoExportacao('preco-tabelado'),
-        ['CÓD. CLAECK', 'DESCRIÇÃO DO CLAECK', 'CÓD. FORNECEDOR', 'EAN',
-          'DESCRIÇÃO DO FORNECEDOR', 'CUSTO UNIT.', 'VENDA TABELA', 'QTD EMB.'], linhas);
+        ['CÓDIGO INTERNO DO CLAECK', 'DESCRIÇÃO DO CLAECK',
+          'CÓDIGO INTERNO DO FORNECEDOR', 'EAN', 'DESCRIÇÃO DO FORNECEDOR',
+          'VALOR CUSTO UNITÁRIO', 'VALOR VENDA UNITÁRIO TABELA',
+          'QUANTIDADE POR EMBALAGEM'], linhas);
       ui.toast(`${linhas.length} item(ns) exportado(s).`);
     } catch (erro) { ui.toast(erro.message, 'erro'); }
   }
