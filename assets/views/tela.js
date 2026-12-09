@@ -9,27 +9,27 @@ export async function render(raiz, ctx) {
 
   const podeEditar = ctx.pode('cotacao', 'editar') || ctx.pode('produtos', 'editar');
 
-  const [fornecedores, vinculos] = await Promise.all([
-    listarTudo('fornecedores', { ordem: 'razao_social' }),
-    listarTudo('produto_por_fornecedor', { select: 'id, fornecedor_id, produto_id' }),
-  ]);
-
-  const porFornecedor = {};
-  for (const v of vinculos) {
-    (porFornecedor[v.fornecedor_id] = porFornecedor[v.fornecedor_id] || []).push(v);
-  }
+  // A tela abre primeiro e carrega os dados depois: antes, ela esperava
+  // TODOS os 54 mil vínculos (55 consultas paginadas em sequência) antes de
+  // desenhar qualquer coisa, e numa conexão lenta estourava o limite de 60 s
+  // da página ("A aplicação não iniciou"). Os vínculos agora são buscados
+  // só quando o fornecedor é selecionado ou contado.
+  let fornecedores = [];
+  let fornecedoresCarregados = false;
 
   let atual = null;
   let encontrados = [];
   let produtosAtuais = [];
   let tabelaAtual = [];
+  let totalVinculos = null;
+  const contagemVinculos = new Map();
 
   raiz.innerHTML = `
     <div class="cartao" style="margin-bottom:16px">
       <div class="cartao-topo">
         <h2>Produtos por Fornecedor</h2>
         <div class="linha-acoes">
-          <span class="sub" id="contagem">${fornecedores.length} fornecedor(es)</span>
+          <span class="sub" id="contagem">Carregando fornecedores…</span>
           ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar-produtos-geral">Importar Planilha Produtos</button>' : ''}
           ${podeEditar ? '<button type="button" class="botao-pequeno" id="importar-geral">Importar planilha Preço Tabelado</button>' : ''}
         </div>
@@ -37,9 +37,9 @@ export async function render(raiz, ctx) {
 
       <div class="grade grade-3" style="max-width:1100px">
         <label class="campo"><span>Código do fornecedor (CNPJ/CPF)</span>
-          <input type="search" id="busca-codigo" placeholder="Ex.: 59.795.061"></label>
+          <input type="search" id="busca-codigo" placeholder="Ex.: 59.795.061" disabled></label>
         <label class="campo"><span>Descrição do fornecedor</span>
-          <input type="search" id="busca-descricao" placeholder="Ex.: MARIA EVANILDA"></label>
+          <input type="search" id="busca-descricao" placeholder="Ex.: MARIA EVANILDA" disabled></label>
         <label class="campo"><span>Situação do produto</span>
           <select id="situacao">
             <option value="todos" selected>Todos</option>
@@ -48,7 +48,9 @@ export async function render(raiz, ctx) {
           </select></label>
       </div>
 
-      <div id="sugestoes" style="margin-top:10px"></div>
+      <div id="sugestoes" style="margin-top:10px">
+        <p class="sub">Carregando fornecedores…</p>
+      </div>
     </div>
 
     <div class="cartao" style="margin-bottom:16px">
@@ -100,11 +102,45 @@ export async function render(raiz, ctx) {
   const abasFornecedor = raiz.querySelector('#abas-fornecedor');
   const botoesAba = [...raiz.querySelectorAll('#abas-fornecedor .aba')];
 
+  // Quantidade de vínculos por fornecedor, buscada sob demanda e guardada
+  // em cache (coluna "Produtos" da lista de sugestões e aba Produtos).
+  async function contarVinculos(fornecedorId) {
+    if (contagemVinculos.has(fornecedorId)) return contagemVinculos.get(fornecedorId);
+    const { count, error } = await sb.from('produto_por_fornecedor')
+      .select('*', { count: 'exact', head: true })
+      .eq('fornecedor_id', fornecedorId);
+    const total = error ? null : (count ?? 0);
+    if (total !== null) contagemVinculos.set(fornecedorId, total);
+    return total;
+  }
+
+  // Carrega só os fornecedores (2 consultas); a tela já está desenhada.
+  async function carregarFornecedores() {
+    try {
+      fornecedores = await listarTudo('fornecedores', { ordem: 'razao_social' });
+      fornecedoresCarregados = true;
+      campoCodigo.disabled = false;
+      campoDescricao.disabled = false;
+      contagem.textContent = `${fornecedores.length} fornecedor(es)`;
+      desenharSugestoes();
+    } catch (erro) {
+      alvoSugestoes.innerHTML = `<p class="sub" style="color:#b3261e">`
+        + `Não foi possível carregar os fornecedores: ${esc(erro.message)} `
+        + `<button type="button" class="botao-pequeno" id="tentar-novamente">Tentar novamente</button></p>`;
+      alvoSugestoes.querySelector('#tentar-novamente')
+        ?.addEventListener('click', () => {
+          alvoSugestoes.innerHTML = '<p class="sub">Carregando fornecedores…</p>';
+          carregarFornecedores();
+        });
+    }
+  }
+
   // ------------------------------------------------------------ abas Produtos / Preço Tabelado
   function atualizarAbas() {
     const abaProdutos = botoesAba.find((b) => b.dataset.aba === 'produtos');
     const abaTabela = botoesAba.find((b) => b.dataset.aba === 'tabela');
-    if (abaProdutos) abaProdutos.textContent = produtosAtuais.length ? `Produtos (${produtosAtuais.length})` : 'Produtos';
+    const total = totalVinculos ?? produtosAtuais.length;
+    if (abaProdutos) abaProdutos.textContent = total ? `Produtos (${total})` : 'Produtos';
     if (abaTabela) abaTabela.textContent = tabelaAtual.length ? `Preço Tabelado (${tabelaAtual.length})` : 'Preço Tabelado';
   }
 
@@ -147,6 +183,7 @@ export async function render(raiz, ctx) {
   }
 
   function desenharSugestoes() {
+    if (!fornecedoresCarregados) return;
     encontrados = filtrar();
     contagem.textContent = encontrados.length === fornecedores.length
       ? `${fornecedores.length} fornecedor(es)`
@@ -179,7 +216,7 @@ export async function render(raiz, ctx) {
           ${encontrados.map((f) => `<tr>
             <td class="mono">${esc(f.cnpj_cpf || '—')}</td>
             <td>${esc(nomeFornecedor(f))}</td>
-            <td>${(porFornecedor[f.id] || []).length}</td>
+            <td class="num" data-contagem="${esc(f.id)}">${contagemVinculos.has(f.id) ? contagemVinculos.get(f.id) : '…'}</td>
             <td><button type="button" class="botao-pequeno"
                   data-escolher="${esc(f.id)}">Ver produtos</button></td>
           </tr>`).join('')}
@@ -191,6 +228,17 @@ export async function render(raiz, ctx) {
         selecionar(fornecedores.find((x) => x.id === b.dataset.escolher));
       });
     }
+
+    // Contagens dos fornecedores visíveis, em paralelo; a célula é
+    // preenchida quando a consulta volta (o cache evita repetir).
+    for (const f of encontrados) {
+      if (!contagemVinculos.has(f.id)) {
+        contarVinculos(f.id).then((total) => {
+          const celula = alvoSugestoes.querySelector(`[data-contagem="${f.id}"]`);
+          if (celula && total !== null) celula.textContent = total;
+        }).catch(() => { /* mantém "…" */ });
+      }
+    }
   }
 
   // ------------------------------------------------------------ seleção
@@ -198,6 +246,7 @@ export async function render(raiz, ctx) {
     atual = fornecedor;
     produtosAtuais = [];
     tabelaAtual = [];
+    totalVinculos = null;
 
     if (!fornecedor) {
       tituloFornecedor.textContent = 'Nenhum fornecedor selecionado';
@@ -218,7 +267,7 @@ export async function render(raiz, ctx) {
     alvoProdutos.innerHTML = '<p class="carregando">Carregando produtos…</p>';
     conteudoTabela.innerHTML = '<p class="carregando">Carregando preço tabelado…</p>';
 
-    const [produtos, tabela] = await Promise.all([
+    const [produtos, tabela, total] = await Promise.all([
       sb.from('produto_por_fornecedor')
         .select('id, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
           + 'categoria_id, subcategoria_id, familia_id, marca_id, '
@@ -231,10 +280,15 @@ export async function render(raiz, ctx) {
         .eq('fornecedor_id', fornecedor.id)
         .order('descricao_fornecedor', { ascending: true })
         .limit(2000),
+      sb.from('produto_por_fornecedor')
+        .select('*', { count: 'exact', head: true })
+        .eq('fornecedor_id', fornecedor.id),
     ]);
 
     produtosAtuais = produtos.error ? [] : (produtos.data || []);
     tabelaAtual = tabela.error ? [] : (tabela.data || []);
+    totalVinculos = total.error ? null : (total.count ?? null);
+    if (totalVinculos !== null) contagemVinculos.set(fornecedor.id, totalVinculos);
 
     desenharProdutos();
     desenharTabela();
@@ -266,7 +320,14 @@ export async function render(raiz, ctx) {
     }
 
     alvoProdutos.innerHTML = `
-      <div class="sub" style="margin-bottom:8px">${filtrados.length} produto(s) deste fornecedor</div>
+      <div class="sub" style="margin-bottom:8px">${(() => {
+        const total = totalVinculos ?? produtosAtuais.length;
+        if (situacao === 'todos') {
+          return `${total} produto(s) deste fornecedor`
+            + (total > produtosAtuais.length ? ` · mostrando ${produtosAtuais.length}` : '');
+        }
+        return `${filtrados.length} produto(s) com esta situação`;
+      })()}</div>
       <div class="tabela-rolagem"><table>
         <thead><tr><th>SKU</th><th>EAN</th><th>Descrição</th><th>Un.</th>
           <th>Categoria</th><th>Marca</th><th>Editar</th><th></th></tr></thead>
@@ -600,6 +661,10 @@ export async function render(raiz, ctx) {
 
   // ------------------------------------------------------------ importar planilha
   async function importarPlanilha() {
+    if (!fornecedoresCarregados) {
+      ui.toast('Aguarde o carregamento dos fornecedores.', 'erro');
+      return;
+    }
     const { fechar, corpo } = ui.modal({
       titulo: 'Importar planilha — Produtos por Fornecedor',
       largura: '760px',
@@ -901,10 +966,8 @@ export async function render(raiz, ctx) {
           if (error) throw new Error(error.message);
         }
 
-        for (const p of novos) {
-          (porFornecedor[p.fornecedor_id] = porFornecedor[p.fornecedor_id] || [])
-            .push({ id: 'novo', fornecedor_id: p.fornecedor_id, produto_id: p.produto_id });
-        }
+        // Vínculos novos: as contagens em cache ficam desatualizadas.
+        contagemVinculos.clear();
 
         previa.innerHTML = `
           <p class="sub"><strong>Importação concluída.</strong></p>
@@ -1127,10 +1190,18 @@ export async function render(raiz, ctx) {
   botaoTabelaImportar?.addEventListener('click', importarPlanilhaTabela);
 
   // ------------------------------------------------------------ adicionar produto
-  botaoAdicionar?.addEventListener('click', () => {
+  botaoAdicionar?.addEventListener('click', async () => {
     if (!atual) return;
 
-    const ligados = new Set((porFornecedor[atual.id] || []).map((v) => v.produto_id));
+    // Vínculos deste fornecedor, buscados na hora (antes vinham de um mapa
+    // com todos os 54 mil vínculos carregado na abertura da tela).
+    let ligados = new Set();
+    try {
+      const vinculos = await listarTudo('produto_por_fornecedor', {
+        select: 'produto_id', eq: { fornecedor_id: atual.id },
+      });
+      ligados = new Set(vinculos.map((v) => v.produto_id));
+    } catch (erro) { ui.toast(erro.message, 'erro'); return; }
     let escolhido = null;
 
     const { fechar, corpo } = ui.modal({
@@ -1222,9 +1293,7 @@ export async function render(raiz, ctx) {
         await criar('produto_por_fornecedor', {
           fornecedor_id: atual.id, produto_id: escolhido.id,
         });
-        (porFornecedor[atual.id] = porFornecedor[atual.id] || []).push({
-          id: 'novo', fornecedor_id: atual.id, produto_id: escolhido.id,
-        });
+        contagemVinculos.delete(atual.id);
         fechar();
         ui.toast('Produto ligado ao fornecedor.');
         await selecionar(atual);
@@ -1241,4 +1310,5 @@ export async function render(raiz, ctx) {
   campoSituacao.addEventListener('change', desenharProdutos);
 
   desenharSugestoes();
+  carregarFornecedores();
 }
