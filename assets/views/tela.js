@@ -477,7 +477,7 @@ export async function render(raiz, ctx) {
   }
 
   async function exportarXlsx(nomeArquivo, cabecalho, linhas) {
-    const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.mjs');
+    const XLSX = await import('../xlsx.full.min.js?v=20261209i');
     const planilha = XLSX.utils.aoa_to_sheet([cabecalho, ...linhas]);
     const livro = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(livro, planilha, 'Dados');
@@ -868,7 +868,7 @@ export async function render(raiz, ctx) {
         });
       }
 
-      const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.mjs');
+      const XLSX = await import('../xlsx.full.min.js?v=20261209i');
       const buffer = await arquivo.arrayBuffer();
       const livro = XLSX.read(buffer, { type: 'array' });
       const primeira = livro.Sheets[livro.SheetNames[0]];
@@ -1148,7 +1148,7 @@ export async function render(raiz, ctx) {
         });
       }
 
-      const XLSX = await import('https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.mjs');
+      const XLSX = await import('../xlsx.full.min.js?v=20261209i');
       const buffer = await arquivo.arrayBuffer();
       const livro = XLSX.read(buffer, { type: 'array' });
       const primeira = livro.Sheets[livro.SheetNames[0]];
