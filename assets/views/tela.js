@@ -221,7 +221,8 @@ export async function render(raiz, ctx) {
     const [produtos, tabela] = await Promise.all([
       sb.from('produto_por_fornecedor')
         .select('id, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
-          + 'categoria_id, marca_id, arm_categorias(descricao), arm_marcas(descricao))')
+          + 'categoria_id, subcategoria_id, familia_id, marca_id, '
+          + 'arm_categorias(descricao), arm_marcas(descricao))')
         .eq('fornecedor_id', fornecedor.id)
         .order('id', { ascending: true })
         .limit(500),
@@ -394,10 +395,14 @@ export async function render(raiz, ctx) {
   async function editarProduto(produto) {
     if (!produto) return;
     let categorias = [];
+    let subcategorias = [];
+    let familias = [];
     let marcas = [];
     try {
-      [categorias, marcas] = await Promise.all([
+      [categorias, subcategorias, familias, marcas] = await Promise.all([
         listarTudo('arm_categorias', { ordem: 'descricao' }),
+        listarTudo('arm_subcategorias', { ordem: 'descricao' }),
+        listarTudo('arm_familias', { ordem: 'descricao' }),
         listarTudo('arm_marcas', { ordem: 'descricao' }),
       ]);
     } catch (erro) { ui.toast(erro.message, 'erro'); return; }
@@ -413,6 +418,12 @@ export async function render(raiz, ctx) {
           ${ui.campoSelect('Categoria', 'categoria_id',
             categorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
             produto.categoria_id, { vazio: '— sem categoria —' })}
+          ${ui.campoSelect('Subcategoria', 'subcategoria_id',
+            subcategorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
+            produto.subcategoria_id, { vazio: '— sem subcategoria —' })}
+          ${ui.campoSelect('Família', 'familia_id',
+            familias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
+            produto.familia_id, { vazio: '— sem família —' })}
           ${ui.campoSelect('Marca', 'marca_id',
             marcas.map((m) => ({ valor: m.id, rotulo: m.descricao })),
             produto.marca_id, { vazio: '— sem marca —' })}
@@ -442,6 +453,8 @@ export async function render(raiz, ctx) {
           ean: dados.ean || null,
           unidade: dados.unidade || 'un',
           categoria_id: dados.categoria_id || null,
+          subcategoria_id: dados.subcategoria_id || null,
+          familia_id: dados.familia_id || null,
           marca_id: dados.marca_id || null,
           ativo: dados.ativo === 'sim',
         });
