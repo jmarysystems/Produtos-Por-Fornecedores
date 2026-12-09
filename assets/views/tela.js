@@ -392,6 +392,8 @@ export async function render(raiz, ctx) {
   });
 
   // ------------------------------------------------------------ editar produto
+  // Modal com duas abas: "Produto" (cadastro em produtos) e
+  // "Produto por Fornecedor" (dados do fornecedor em preco_tabelado).
   async function editarProduto(produto) {
     if (!produto) return;
     let categorias = [];
@@ -407,58 +409,82 @@ export async function render(raiz, ctx) {
       ]);
     } catch (erro) { ui.toast(erro.message, 'erro'); return; }
 
-    // Código do produto no fornecedor: fica na tabela Preço Tabelado
-    // (codigo_fornecedor); se não houver linha para este par, fica vazio.
-    let codigoFornecedor = '';
-    let tabelaId = null;
-    let tabelaOk = false;
+    // Dados do produto por fornecedor: linha do Preço Tabelado para este par
+    // (fornecedor, produto); se não houver, os campos ficam vazios.
+    let tabela = null;
     try {
       const { data } = await sb.from('preco_tabelado')
-        .select('id, codigo_fornecedor')
+        .select('*')
         .eq('fornecedor_id', atual.id)
         .eq('produto_id', produto.id)
         .order('id', { ascending: true });
-      tabelaOk = true;
-      const linhas = data || [];
-      const linha = linhas.find((l) => l.codigo_fornecedor) || linhas[0] || null;
-      if (linha) {
-        tabelaId = linha.id;
-        codigoFornecedor = linha.codigo_fornecedor || '';
-      }
-    } catch (erro) { /* sem preço tabelado: o campo fica vazio */ }
+      tabela = (data || [])[0] || null;
+    } catch (erro) { /* sem preço tabelado: os campos ficam vazios */ }
+
+    const numero = (v) => {
+      if (v === null || v === undefined || String(v).trim() === '') return null;
+      const n = Number(String(v).trim().replace(/\s/g, '').replace(/\./g, '').replace(',', '.'));
+      return Number.isFinite(n) ? n : null;
+    };
 
     const { fechar, corpo } = ui.modal({
       titulo: `Editar produto — ${produto.sku || ''}`,
       largura: '560px',
       corpo: `
         <form id="form-editar-produto">
-          ${ui.campoTexto('Descrição', 'descricao', produto.descricao || '', { obrigatorio: true })}
-          ${ui.campoTexto('EAN', 'ean', produto.ean || '')}
-          ${ui.campoTexto('Código Interno do Fornecedor', 'codigo_interno_fornecedor', codigoFornecedor)}
-          ${ui.campoTexto('Unidade', 'unidade', produto.unidade || '')}
-          ${ui.campoSelect('Categoria', 'categoria_id',
-            categorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
-            produto.categoria_id, { vazio: '— sem categoria —' })}
-          ${ui.campoSelect('Subcategoria', 'subcategoria_id',
-            subcategorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
-            produto.subcategoria_id, { vazio: '— sem subcategoria —' })}
-          ${ui.campoSelect('Família', 'familia_id',
-            familias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
-            produto.familia_id, { vazio: '— sem família —' })}
-          ${ui.campoSelect('Marca', 'marca_id',
-            marcas.map((m) => ({ valor: m.id, rotulo: m.descricao })),
-            produto.marca_id, { vazio: '— sem marca —' })}
-          <label class="campo"><span>Ativo</span>
-            <select name="ativo">
-              <option value="sim" ${produto.ativo !== false ? 'selected' : ''}>Sim</option>
-              <option value="nao" ${produto.ativo === false ? 'selected' : ''}>Não</option>
-            </select></label>
+          <div class="abas" id="abas-editar">
+            <button type="button" class="aba ativa" data-aba="produto">Produto</button>
+            <button type="button" class="aba" data-aba="fornecedor">Produto por Fornecedor</button>
+          </div>
+          <div id="aba-produto" style="margin-top:12px">
+            ${ui.campoTexto('Descrição', 'descricao', produto.descricao || '', { obrigatorio: true })}
+            ${ui.campoTexto('EAN', 'ean', produto.ean || '')}
+            ${ui.campoTexto('Unidade', 'unidade', produto.unidade || '')}
+            ${ui.campoSelect('Categoria', 'categoria_id',
+              categorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
+              produto.categoria_id, { vazio: '— sem categoria —' })}
+            ${ui.campoSelect('Subcategoria', 'subcategoria_id',
+              subcategorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
+              produto.subcategoria_id, { vazio: '— sem subcategoria —' })}
+            ${ui.campoSelect('Família', 'familia_id',
+              familias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
+              produto.familia_id, { vazio: '— sem família —' })}
+            ${ui.campoSelect('Marca', 'marca_id',
+              marcas.map((m) => ({ valor: m.id, rotulo: m.descricao })),
+              produto.marca_id, { vazio: '— sem marca —' })}
+            <label class="campo"><span>Ativo</span>
+              <select name="ativo">
+                <option value="sim" ${produto.ativo !== false ? 'selected' : ''}>Sim</option>
+                <option value="nao" ${produto.ativo === false ? 'selected' : ''}>Não</option>
+              </select></label>
+          </div>
+          <div id="aba-fornecedor" style="margin-top:12px" hidden>
+            ${ui.campoTexto('Cód. Claeck', 'tabela_codigo_claeck', tabela?.codigo_claeck || '')}
+            ${ui.campoTexto('Descrição do Claeck', 'tabela_descricao_claeck', tabela?.descricao_claeck || '')}
+            ${ui.campoTexto('Código Interno do Fornecedor', 'tabela_codigo_fornecedor', tabela?.codigo_fornecedor || '')}
+            ${ui.campoTexto('EAN', 'tabela_ean', tabela?.ean || '')}
+            ${ui.campoTexto('Descrição do Fornecedor', 'tabela_descricao_fornecedor', tabela?.descricao_fornecedor || '')}
+            ${ui.campoTexto('Custo unit.', 'tabela_valor_custo', tabela?.valor_custo ?? '')}
+            ${ui.campoTexto('Venda tabela', 'tabela_valor_venda', tabela?.valor_venda ?? '')}
+            ${ui.campoTexto('Qtd. embalagem', 'tabela_quantidade_embalagem', tabela?.quantidade_embalagem ?? '')}
+          </div>
           <div class="linha-acoes" style="margin-top:12px">
             <button type="submit" class="botao-primario" id="ok">Salvar</button>
             <button type="button" id="cancelar">Cancelar</button>
           </div>
         </form>`,
     });
+
+    const botoesAba = [...corpo.querySelectorAll('#abas-editar .aba')];
+    const painelProduto = corpo.querySelector('#aba-produto');
+    const painelFornecedor = corpo.querySelector('#aba-fornecedor');
+    for (const b of botoesAba) {
+      b.addEventListener('click', () => {
+        for (const x of botoesAba) x.classList.toggle('ativa', x === b);
+        painelProduto.hidden = b.dataset.aba !== 'produto';
+        painelFornecedor.hidden = b.dataset.aba !== 'fornecedor';
+      });
+    }
 
     const form = corpo.querySelector('#form-editar-produto');
     corpo.querySelector('#cancelar').addEventListener('click', fechar);
@@ -479,20 +505,26 @@ export async function render(raiz, ctx) {
           marca_id: dados.marca_id || null,
           ativo: dados.ativo === 'sim',
         });
-        // Código do produto no fornecedor (tabela Preço Tabelado).
-        if (tabelaOk) {
-          const codigo = dados.codigo_interno_fornecedor || null;
-          if (tabelaId) {
-            if ((codigo || '') !== (codigoFornecedor || '')) {
-              await atualizar('preco_tabelado', tabelaId, { codigo_fornecedor: codigo });
-            }
-          } else if (codigo) {
-            await criar('preco_tabelado', {
-              fornecedor_id: atual.id,
-              produto_id: produto.id,
-              codigo_fornecedor: codigo,
-            });
-          }
+        // Aba Produto por Fornecedor (tabela Preço Tabelado).
+        const patchTabela = {
+          codigo_claeck: dados.tabela_codigo_claeck || null,
+          descricao_claeck: dados.tabela_descricao_claeck || null,
+          codigo_fornecedor: dados.tabela_codigo_fornecedor || null,
+          ean: dados.tabela_ean || null,
+          descricao_fornecedor: dados.tabela_descricao_fornecedor || null,
+          valor_custo: numero(dados.tabela_valor_custo),
+          valor_venda: numero(dados.tabela_valor_venda),
+          quantidade_embalagem: numero(dados.tabela_quantidade_embalagem),
+        };
+        const temDadosTabela = Object.values(patchTabela).some((v) => v !== null);
+        if (tabela) {
+          await atualizar('preco_tabelado', tabela.id, patchTabela);
+        } else if (temDadosTabela) {
+          await criar('preco_tabelado', {
+            fornecedor_id: atual.id,
+            produto_id: produto.id,
+            ...patchTabela,
+          });
         }
         fechar();
         ui.toast('Produto atualizado.');
