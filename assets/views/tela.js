@@ -407,6 +407,26 @@ export async function render(raiz, ctx) {
       ]);
     } catch (erro) { ui.toast(erro.message, 'erro'); return; }
 
+    // Código do produto no fornecedor: fica na tabela Preço Tabelado
+    // (codigo_fornecedor); se não houver linha para este par, fica vazio.
+    let codigoFornecedor = '';
+    let tabelaId = null;
+    let tabelaOk = false;
+    try {
+      const { data } = await sb.from('preco_tabelado')
+        .select('id, codigo_fornecedor')
+        .eq('fornecedor_id', atual.id)
+        .eq('produto_id', produto.id)
+        .order('id', { ascending: true });
+      tabelaOk = true;
+      const linhas = data || [];
+      const linha = linhas.find((l) => l.codigo_fornecedor) || linhas[0] || null;
+      if (linha) {
+        tabelaId = linha.id;
+        codigoFornecedor = linha.codigo_fornecedor || '';
+      }
+    } catch (erro) { /* sem preço tabelado: o campo fica vazio */ }
+
     const { fechar, corpo } = ui.modal({
       titulo: `Editar produto — ${produto.sku || ''}`,
       largura: '560px',
@@ -414,6 +434,7 @@ export async function render(raiz, ctx) {
         <form id="form-editar-produto">
           ${ui.campoTexto('Descrição', 'descricao', produto.descricao || '', { obrigatorio: true })}
           ${ui.campoTexto('EAN', 'ean', produto.ean || '')}
+          ${ui.campoTexto('Código Interno do Fornecedor', 'codigo_interno_fornecedor', codigoFornecedor)}
           ${ui.campoTexto('Unidade', 'unidade', produto.unidade || '')}
           ${ui.campoSelect('Categoria', 'categoria_id',
             categorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
@@ -458,6 +479,21 @@ export async function render(raiz, ctx) {
           marca_id: dados.marca_id || null,
           ativo: dados.ativo === 'sim',
         });
+        // Código do produto no fornecedor (tabela Preço Tabelado).
+        if (tabelaOk) {
+          const codigo = dados.codigo_interno_fornecedor || null;
+          if (tabelaId) {
+            if ((codigo || '') !== (codigoFornecedor || '')) {
+              await atualizar('preco_tabelado', tabelaId, { codigo_fornecedor: codigo });
+            }
+          } else if (codigo) {
+            await criar('preco_tabelado', {
+              fornecedor_id: atual.id,
+              produto_id: produto.id,
+              codigo_fornecedor: codigo,
+            });
+          }
+        }
         fechar();
         ui.toast('Produto atualizado.');
         await selecionar(atual);
