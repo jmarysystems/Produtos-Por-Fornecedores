@@ -1,5 +1,5 @@
 // Produtos por fornecedor: pesquisa, vínculos e preço tabelado (importação de planilha).
-import { sb, listar, criar, atualizar, excluir } from '../api.js?v=20261207a';
+import { sb, listar, listarTudo, criar, atualizar, excluir } from '../api.js?v=20261209a';
 import * as ui from '../ui.js?v=20261207a';
 
 const esc = ui.esc;
@@ -10,8 +10,8 @@ export async function render(raiz, ctx) {
   const podeEditar = ctx.pode('cotacao', 'editar') || ctx.pode('produtos', 'editar');
 
   const [fornecedores, vinculos] = await Promise.all([
-    listar('fornecedores', { ordem: 'razao_social' }),
-    listar('produto_por_fornecedor', { select: 'id, fornecedor_id, produto_id' }),
+    listarTudo('fornecedores', { ordem: 'razao_social' }),
+    listarTudo('produto_por_fornecedor', { select: 'id, fornecedor_id, produto_id' }),
   ]);
 
   const porFornecedor = {};
