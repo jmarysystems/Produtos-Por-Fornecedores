@@ -36,8 +36,8 @@ export async function render(raiz, ctx) {
       </div>
 
       <div class="grade grade-3" style="max-width:1100px">
-        <label class="campo"><span>Código do fornecedor (CNPJ/CPF)</span>
-          <input type="search" id="busca-codigo" placeholder="Ex.: 59.795.061" disabled></label>
+        <label class="campo"><span>Código do fornecedor (CNPJ/CPF ou código)</span>
+          <input type="search" id="busca-codigo" placeholder="Ex.: 13406 ou 59.795.061" disabled></label>
         <label class="campo"><span>Descrição do fornecedor</span>
           <input type="search" id="busca-descricao" placeholder="Ex.: MARIA EVANILDA" disabled></label>
         <label class="campo"><span>Situação do produto</span>
@@ -179,7 +179,12 @@ export async function render(raiz, ctx) {
     const descricao = campoDescricao.value.trim().toLowerCase();
 
     return fornecedores.filter((f) => {
-      if (codigo && !digitos(f.cnpj_cpf).includes(codigo)) return false;
+      if (codigo) {
+        // código do fornecedor (ex.: 13406) ou CNPJ/CPF
+        const cnpj = digitos(f.cnpj_cpf);
+        const cod = String(f.codigo_fornecedor || '').trim();
+        if (!cnpj.includes(codigo) && !cod.includes(codigo)) return false;
+      }
       if (descricao) {
         const alvo = `${f.razao_social || ''} ${f.nome_fantasia || ''}`.toLowerCase();
         if (!alvo.includes(descricao)) return false;
