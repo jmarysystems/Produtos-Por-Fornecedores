@@ -453,18 +453,20 @@ export async function render(raiz, ctx) {
   // ------------------------------------------------------------ preço tabelado
   function filtrarTabela(termo) {
     const t = termo.trim().toLowerCase();
-    return t
-      ? tabelaAtual.filter((l) => `${l.codigo_claeck || ''} ${l.descricao_claeck || ''} `
-        + `${l.codigo_fornecedor || ''} ${l.ean || ''} ${l.descricao_fornecedor || ''}`
-        .toLowerCase().includes(t))
-      : tabelaAtual;
+    if (!t) return tabelaAtual;
+    return tabelaAtual.filter((l) => (
+      `${l.codigo_claeck || ''} ${l.descricao_claeck || ''} ${l.codigo_fornecedor || ''} `
+      + `${l.ean || ''} ${l.descricao_fornecedor || ''}`
+    ).toLowerCase().includes(t));
   }
 
   function desenharTabela(termo = '') {
     const linhas = filtrarTabela(termo);
 
     contagemTabela.textContent = tabelaAtual.length
-      ? `· ${tabelaAtual.length} item(ns) importado(s)`
+      ? (termo.trim()
+        ? `· ${linhas.length} de ${tabelaAtual.length} item(ns) com esse filtro`
+        : `· ${tabelaAtual.length} item(ns) importado(s)`)
       : '· nenhum item importado';
 
     if (botaoTabelaLimpar) botaoTabelaLimpar.hidden = !podeEditar || !tabelaAtual.length;
@@ -481,6 +483,7 @@ export async function render(raiz, ctx) {
         <span>Filtrar</span>
         <input type="search" id="tabela-filtro" placeholder="SKU, EAN ou descrição"
                value="${esc(termo)}"></label>
+      ${linhas.length ? '' : '<p class="sub">Nenhum item encontrado com esse filtro.</p>'}
       <div class="tabela-rolagem" style="max-height:520px"><table>
         <thead><tr>
           <th>CÓD. CLAECK</th><th>DESCRIÇÃO DO CLAECK</th>
