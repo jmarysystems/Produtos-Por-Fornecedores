@@ -175,6 +175,27 @@ export async function render(raiz, ctx) {
     return codigo ? `${codigo} - ${nome}` : nome;
   }
 
+  // Título do cartão: "13406 - P J CORTES BOVINOS E TRANSPORTES EIRELI ME
+  // - CNPJ 23.045.646/0001-90". Sem CNPJ cadastrado, igual a nomeFornecedor.
+  // Raiz parcial de CNPJ (8 dígitos, ex.: 13907892) sai como 13.907.892.
+  function tituloFornecedorTexto(f) {
+    const base = nomeFornecedor(f);
+    const d = digitos(f.cnpj_cpf);
+    if (!d) return base;
+    let doc = String(f.cnpj_cpf).trim();
+    let rotulo = '';
+    if (d.length === 14) {
+      doc = d.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, '$1.$2.$3/$4-$5');
+      rotulo = 'CNPJ ';
+    } else if (d.length === 11) {
+      doc = d.replace(/^(\d{3})(\d{3})(\d{3})(\d{2})$/, '$1.$2.$3-$4');
+      rotulo = 'CPF ';
+    } else if (d.length === 8) {
+      doc = d.replace(/^(\d{2})(\d{3})(\d{3})$/, '$1.$2.$3');
+    }
+    return `${base} - ${rotulo}${doc}`;
+  }
+
   // ------------------------------------------------------------ busca de fornecedor
   function filtrar() {
     const codigo = digitos(campoCodigo.value);
@@ -275,7 +296,7 @@ export async function render(raiz, ctx) {
       return;
     }
 
-    tituloFornecedor.textContent = nomeFornecedor(fornecedor);
+    tituloFornecedor.textContent = tituloFornecedorTexto(fornecedor);
     if (botaoAdicionar) botaoAdicionar.hidden = false;
     if (botaoImportar) botaoImportar.hidden = false;
     if (botaoExportarProdutos) botaoExportarProdutos.hidden = false;
