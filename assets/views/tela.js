@@ -23,6 +23,8 @@ export async function render(raiz, ctx) {
   let tabelaAtual = [];
   let totalVinculos = null;
   const contagemVinculos = new Map();
+  let filtroCodigoProduto = '';
+  let filtroDescricaoProduto = '';
 
   raiz.innerHTML = `
     <div class="cartao" style="margin-bottom:16px">
@@ -258,6 +260,8 @@ export async function render(raiz, ctx) {
     produtosAtuais = [];
     tabelaAtual = [];
     totalVinculos = null;
+    filtroCodigoProduto = '';
+    filtroDescricaoProduto = '';
 
     if (!fornecedor) {
       tituloFornecedor.textContent = 'Nenhum fornecedor selecionado';
@@ -317,32 +321,51 @@ export async function render(raiz, ctx) {
   // ------------------------------------------------------------ produtos do fornecedor
   function desenharProdutos() {
     const situacao = campoSituacao.value;
+    const buscaCodigo = filtroCodigoProduto.trim().toLowerCase();
+    const buscaDescricao = filtroDescricaoProduto.trim().toLowerCase();
+    const temFiltroProduto = !!(buscaCodigo || buscaDescricao);
 
     const filtrados = produtosAtuais.filter((v) => {
       const p = v.produtos || {};
-      if (situacao === 'ativo') return p.ativo !== false;
-      if (situacao === 'inativo') return p.ativo === false;
+      if (situacao === 'ativo' && p.ativo === false) return false;
+      if (situacao === 'inativo' && p.ativo !== false) return false;
+      if (buscaCodigo) {
+        const alvo = `${p.sku || ''} ${p.ean || ''}`.toLowerCase();
+        if (!alvo.includes(buscaCodigo)) return false;
+      }
+      if (buscaDescricao) {
+        if (!(p.descricao || '').toLowerCase().includes(buscaDescricao)) return false;
+      }
       return true;
     });
 
-    if (!filtrados.length) {
-      alvoProdutos.innerHTML = ui.vazio(
-        produtosAtuais.length
-          ? 'Nenhum produto com essa situação.'
-          : 'Nenhum produto ligado a este fornecedor.');
-      return;
-    }
+    const contagemTexto = (() => {
+      if (temFiltroProduto) return `${filtrados.length} produto(s) com esse filtro`;
+      const total = totalVinculos ?? produtosAtuais.length;
+      if (situacao === 'todos') {
+        return `${total} produto(s) deste fornecedor`
+          + (total > produtosAtuais.length ? ` · mostrando ${produtosAtuais.length}` : '');
+      }
+      return `${filtrados.length} produto(s) com esta situação`;
+    })();
 
     alvoProdutos.innerHTML = `
-      <div class="sub" style="margin-bottom:8px">${(() => {
-        const total = totalVinculos ?? produtosAtuais.length;
-        if (situacao === 'todos') {
-          return `${total} produto(s) deste fornecedor`
-            + (total > produtosAtuais.length ? ` · mostrando ${produtosAtuais.length}` : '');
-        }
-        return `${filtrados.length} produto(s) com esta situação`;
-      })()}</div>
-      <div class="tabela-rolagem"><table>
+      <div class="grade grade-2" style="max-width:820px;margin-bottom:10px">
+        <label class="campo"><span>Código do produto (SKU ou EAN)</span>
+          <input type="search" id="filtro-produto-codigo" placeholder="Ex.: 104233 ou 90186"
+                 value="${esc(filtroCodigoProduto)}"></label>
+        <label class="campo"><span>Descrição do produto</span>
+          <input type="search" id="filtro-produto-descricao" placeholder="Ex.: PATINHO"
+                 value="${esc(filtroDescricaoProduto)}"></label>
+      </div>
+      <div class="sub" style="margin-bottom:8px">${contagemTexto}</div>
+      ${!filtrados.length ? ui.vazio(
+        produtosAtuais.length
+          ? (temFiltroProduto
+            ? 'Nenhum produto encontrado com esse filtro.'
+            : 'Nenhum produto com essa situação.')
+          : 'Nenhum produto ligado a este fornecedor.')
+      : `<div class="tabela-rolagem"><table>
         <thead><tr><th>SKU</th><th>EAN</th><th>Descrição</th><th>Un.</th>
           <th>Categoria</th><th>Marca</th><th>Editar</th><th></th></tr></thead>
         <tbody>
@@ -366,7 +389,27 @@ export async function render(raiz, ctx) {
             </tr>`;
           }).join('')}
         </tbody>
-      </table></div>`;
+      </table></div>`}`;
+
+    const campoCodigoProduto = alvoProdutos.querySelector('#filtro-produto-codigo');
+    campoCodigoProduto?.addEventListener('input', () => {
+      const valor = campoCodigoProduto.value;
+      const posicao = campoCodigoProduto.selectionStart;
+      filtroCodigoProduto = valor;
+      desenharProdutos();
+      const novo = alvoProdutos.querySelector('#filtro-produto-codigo');
+      if (novo) { novo.focus(); novo.setSelectionRange(posicao, posicao); }
+    });
+
+    const campoDescricaoProduto = alvoProdutos.querySelector('#filtro-produto-descricao');
+    campoDescricaoProduto?.addEventListener('input', () => {
+      const valor = campoDescricaoProduto.value;
+      const posicao = campoDescricaoProduto.selectionStart;
+      filtroDescricaoProduto = valor;
+      desenharProdutos();
+      const novo = alvoProdutos.querySelector('#filtro-produto-descricao');
+      if (novo) { novo.focus(); novo.setSelectionRange(posicao, posicao); }
+    });
 
     for (const b of alvoProdutos.querySelectorAll('[data-remover]')) {
       b.addEventListener('click', async () => {
