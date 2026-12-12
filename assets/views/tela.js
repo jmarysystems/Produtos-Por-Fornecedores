@@ -440,12 +440,23 @@ function montarHtmlAnaliseFornecedor(a, meta) {
   });
   compraHtml += `</tbody></table>`;
   compraHtml += `<p class="nota">Soma do TOP 10: <b>${brReais(a.top10_compra.reduce((s, c) => s + (c.valor_compra || 0), 0))}</b></p>`;
+  const lojasCompra = lojasOrdem.filter((loja) => a.todas_compras.some((c) => c.loja === loja));
+  const categoriasCompra = [...new Set(a.todas_compras.map((c) => c.categoria))].sort();
   compraHtml += `<details><summary>Ver lista completa de compras sugeridas (${a.n_compras} itens)</summary>`;
-  compraHtml += `<table><thead><tr><th>#</th><th>SKU</th><th>Produto</th><th>Categoria</th><th>Loja</th>`
+  compraHtml += `<div class="filtros">`
+    + `<label>Loja <select id="filtro-compra-loja"><option value="">Todas</option>`
+    + lojasCompra.map((loja) => `<option value="${loja}">${lojaCurta(loja)}</option>`).join('')
+    + `</select></label>`
+    + `<label>Categoria <select id="filtro-compra-categoria"><option value="">Todas</option>`
+    + categoriasCompra.map((cat) => `<option value="${cat}">${cat}</option>`).join('')
+    + `</select></label>`
+    + `<span class="nota" id="compras-filtro-resumo" style="border-left:none;background:none;padding:0">`
+    + `${a.n_compras} de ${a.n_compras} itens &middot; soma <b>${brReais(a.valor_compras_total)}</b></span></div>`;
+  compraHtml += `<table id="tabela-compras-completa"><thead><tr><th>#</th><th>SKU</th><th>Produto</th><th>Categoria</th><th>Loja</th>`
     + `<th>Estoque</th><th>Média mensal</th><th>Cobertura</th><th>Status</th>`
     + `<th>Qtd sugerida</th><th>Valor compra (R$)</th></tr></thead><tbody>`;
   a.todas_compras.forEach((c, i) => {
-    compraHtml += `<tr><td>${i + 1}</td><td>${c.sku}</td><td>${c.descricao}</td><td>${c.categoria}</td>`
+    compraHtml += `<tr data-loja="${c.loja}" data-categoria="${c.categoria}" data-valor="${c.valor_compra || 0}"><td>${i + 1}</td><td>${c.sku}</td><td>${c.descricao}</td><td>${c.categoria}</td>`
       + `<td>${lojaCurta(c.loja)}</td><td class="num">${brNum(c.estoque, 0)}</td>`
       + `<td class="num">${brNum(c.media_mensal, 0)}</td><td class="num">${brCob(c.cobertura)}</td>`
       + `<td>${badgeHtml(c.status)}</td><td class="num">${brNum(c.qtd_sugerida, 0)} ${c.unidade}</td>`
@@ -511,6 +522,9 @@ th{background:#f8fafc;color:#475569;font-size:12px;text-transform:uppercase}
 tr:hover td{background:#f8fafc}
 .nota{font-size:12.5px;color:#64748b;background:#f8fafc;border-left:3px solid #0b2a4a;padding:10px 12px;border-radius:4px}
 details{margin:10px 0} summary{cursor:pointer;font-weight:700;color:#0b2a4a;font-size:13px;padding:6px 0}
+.filtros{display:flex;gap:14px;flex-wrap:wrap;align-items:center;margin:10px 0}
+.filtros label{font-size:13px;font-weight:600;color:#334155}
+.filtros select{padding:6px 8px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;margin-left:4px}
 .metodo{font-size:13px;line-height:1.6}
 .metodo li{margin:3px 0}
 @media(max-width:760px){.cards{grid-template-columns:1fr 1fr} header h1{font-size:20px}}
@@ -574,6 +588,36 @@ ${transfHtml}
 </div>
 </div>
 <script>
+(function () {
+  var selLoja = document.getElementById('filtro-compra-loja');
+  var selCategoria = document.getElementById('filtro-compra-categoria');
+  var resumo = document.getElementById('compras-filtro-resumo');
+  var tabela = document.getElementById('tabela-compras-completa');
+  if (!selLoja || !selCategoria || !tabela) return;
+  var linhas = tabela.querySelectorAll('tbody tr');
+  function aplicarFiltroCompra() {
+    var loja = selLoja.value;
+    var categoria = selCategoria.value;
+    var visiveis = 0;
+    var soma = 0;
+    for (var i = 0; i < linhas.length; i += 1) {
+      var tr = linhas[i];
+      var mostra = (!loja || tr.dataset.loja === loja)
+        && (!categoria || tr.dataset.categoria === categoria);
+      tr.style.display = mostra ? '' : 'none';
+      if (mostra) {
+        visiveis += 1;
+        soma += Number(tr.dataset.valor) || 0;
+      }
+    }
+    if (resumo) {
+      resumo.innerHTML = visiveis + ' de ' + linhas.length + ' itens &middot; soma <b>R$ '
+        + soma.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + '</b>';
+    }
+  }
+  selLoja.addEventListener('change', aplicarFiltroCompra);
+  selCategoria.addEventListener('change', aplicarFiltroCompra);
+})();
 for (const b of document.querySelectorAll('.tabs button')) {
   b.addEventListener('click', () => {
     for (const b2 of document.querySelectorAll('.tabs button')) b2.classList.toggle('ativa', b2 === b);
