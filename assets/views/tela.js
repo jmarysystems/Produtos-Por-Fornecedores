@@ -2224,7 +2224,9 @@ export async function render(raiz, ctx) {
     let temporizador = null;
 
     async function procurar(termo) {
-      const t = termo.trim();
+      // Limpa caracteres que quebram o or() do PostgREST ou viram curinga
+      // do ILIKE (%, _, virgula, parenteses), igual ao api.js.
+      const t = termo.trim().replace(/[%_,()\\]/g, ' ').replace(/\s+/g, ' ').trim();
       if (t.length < 2) {
         resultados.innerHTML = '<p class="sub">Digite ao menos 2 caracteres.</p>';
         return;
