@@ -1088,7 +1088,7 @@ export async function render(raiz, ctx) {
 
     const [produtos, tabela, total] = await Promise.all([
       sb.from('produto_por_fornecedor')
-        .select('id, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
+        .select('id, codigo_produto_fornecedor, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
           + 'categoria_id, subcategoria_id, familia_id, marca_id, '
           + 'arm_categorias(descricao), arm_marcas(descricao))')
         .eq('fornecedor_id', fornecedor.id)
@@ -1132,7 +1132,7 @@ export async function render(raiz, ctx) {
       if (situacao === 'ativo' && p.ativo === false) return false;
       if (situacao === 'inativo' && p.ativo !== false) return false;
       if (buscaCodigo) {
-        const alvo = `${p.sku || ''} ${p.ean || ''}`.toLowerCase();
+        const alvo = `${v.codigo_produto_fornecedor || ''} ${p.sku || ''} ${p.ean || ''}`.toLowerCase();
         if (!alvo.includes(buscaCodigo)) return false;
       }
       if (buscaDescricao) {
@@ -1153,7 +1153,7 @@ export async function render(raiz, ctx) {
 
     alvoProdutos.innerHTML = `
       <div class="grade grade-2" style="max-width:820px;margin-bottom:10px">
-        <label class="campo"><span>Código do produto (SKU ou EAN)</span>
+        <label class="campo"><span>Código do produto (XML fornec., SKU ou EAN)</span>
           <input type="search" id="filtro-produto-codigo" placeholder="Ex.: 104233 ou 90186"
                  value="${esc(filtroCodigoProduto)}"></label>
         <label class="campo"><span>Descrição do produto</span>
@@ -1168,12 +1168,13 @@ export async function render(raiz, ctx) {
             : 'Nenhum produto com essa situação.')
           : 'Nenhum produto ligado a este fornecedor.')
       : `<div class="tabela-rolagem"><table>
-        <thead><tr><th>SKU</th><th>EAN</th><th>Descrição</th><th>Un.</th>
+        <thead><tr><th>CÓDIGO<br>DO XML<br>FORNEC.</th><th>SKU</th><th>EAN</th><th>Descrição</th><th>Un.</th>
           <th>Categoria</th><th>Marca</th><th>Editar</th><th></th></tr></thead>
         <tbody>
           ${filtrados.map((v) => {
             const p = v.produtos || {};
             return `<tr>
+              <td class="mono">${esc(v.codigo_produto_fornecedor || '—')}</td>
               <td class="mono">${esc(p.sku || '—')}</td>
               <td class="mono">${esc(p.ean || '—')}</td>
               <td>${esc(p.descricao || '—')}</td>
@@ -1226,7 +1227,7 @@ export async function render(raiz, ctx) {
     for (const b of alvoProdutos.querySelectorAll('[data-editar-produto]')) {
       b.addEventListener('click', () => {
         const vinculo = filtrados.find((v) => (v.produtos || {}).id === b.dataset.editarProduto);
-        if (vinculo) editarProduto(vinculo.produtos);
+        if (vinculo) editarProduto(vinculo.produtos, vinculo);
       });
     }
   }
@@ -1401,7 +1402,7 @@ export async function render(raiz, ctx) {
   // ------------------------------------------------------------ editar produto
   // Modal com duas abas: "Produto" (cadastro em produtos) e
   // "Produto por Fornecedor" (dados do fornecedor em preco_tabelado).
-  async function editarProduto(produto) {
+  async function editarProduto(produto, vinculo = null) {
     if (!produto) return;
     let categorias = [];
     let subcategorias = [];
@@ -1446,6 +1447,7 @@ export async function render(raiz, ctx) {
           <div id="aba-produto" style="margin-top:12px">
             ${ui.campoTexto('Descrição', 'descricao', produto.descricao || '', { obrigatorio: true })}
             ${ui.campoTexto('EAN', 'ean', produto.ean || '')}
+            ${ui.campoTexto('Código Interno do XML Fornecedor', 'codigo_produto_fornecedor', vinculo?.codigo_produto_fornecedor || '')}
             ${ui.campoTexto('Unidade', 'unidade', produto.unidade || '')}
             ${ui.campoSelect('Categoria', 'categoria_id',
               categorias.map((c) => ({ valor: c.id, rotulo: c.descricao })),
@@ -1512,6 +1514,13 @@ export async function render(raiz, ctx) {
           marca_id: dados.marca_id || null,
           ativo: dados.ativo === 'sim',
         });
+        // Código Interno do XML Fornecedor: fica no vínculo
+        // produto_por_fornecedor (codigo_produto_fornecedor = cProd do XML).
+        if (vinculo?.id) {
+          await atualizar('produto_por_fornecedor', vinculo.id, {
+            codigo_produto_fornecedor: dados.codigo_produto_fornecedor || null,
+          });
+        }
         // Aba Produto por Fornecedor (tabela Preço Tabelado).
         const patchTabela = {
           codigo_claeck: dados.tabela_codigo_claeck || null,
