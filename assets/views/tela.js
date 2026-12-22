@@ -801,6 +801,15 @@ export async function render(raiz, ctx) {
   const contagemVinculos = new Map();
   let filtroCodigoProduto = '';
   let filtroDescricaoProduto = '';
+  // Busca pelo produto (campos do topo): fornecedores ligados aos produtos
+  // encontrados. null = busca de produto inativa; Map fornecedor_id ->
+  // produtos encontrados daquele fornecedor.
+  let produtosBuscaTopo = null;
+  let buscaProdutoPendente = false;
+  let buscaProdutoAviso = '';
+  let buscaProdutoSeq = 0;
+  let buscaProdutoTimer = null;
+  let idsBuscaTopoAtual = null; // produtos encontrados p/ o fornecedor aberto
 
   raiz.innerHTML = `
     <div class="cartao" style="margin-bottom:16px">
@@ -824,6 +833,10 @@ export async function render(raiz, ctx) {
             <option value="ativo">Ativos</option>
             <option value="inativo">Inativos</option>
           </select></label>
+        <label class="campo"><span>SKU/EAN</span>
+          <input type="search" id="busca-produto-codigo" placeholder="Ex.: 8901 ou 7896220900359" disabled></label>
+        <label class="campo"><span>Descrição do Produto</span>
+          <input type="search" id="busca-produto-descricao" placeholder="Ex.: ARROZ BRANCO ALTEZA" disabled></label>
       </div>
 
       <div id="sugestoes" style="margin-top:10px">
@@ -867,6 +880,8 @@ export async function render(raiz, ctx) {
   const campoCodigo = raiz.querySelector('#busca-codigo');
   const campoDescricao = raiz.querySelector('#busca-descricao');
   const campoSituacao = raiz.querySelector('#situacao');
+  const campoProdutoCodigo = raiz.querySelector('#busca-produto-codigo');
+  const campoProdutoDescricao = raiz.querySelector('#busca-produto-descricao');
   const alvoSugestoes = raiz.querySelector('#sugestoes');
   const alvoProdutos = raiz.querySelector('#produtos');
   const tituloFornecedor = raiz.querySelector('#titulo-fornecedor');
@@ -906,6 +921,8 @@ export async function render(raiz, ctx) {
       fornecedoresCarregados = true;
       campoCodigo.disabled = false;
       campoDescricao.disabled = false;
+      campoProdutoCodigo.disabled = false;
+      campoProdutoDescricao.disabled = false;
       contagem.textContent = `${fornecedores.length} fornecedor(es)`;
       desenharSugestoes();
     } catch (erro) {
@@ -975,6 +992,159 @@ export async function render(raiz, ctx) {
     return `${base} - ${rotulo}${doc}`;
   }
 
+  // ------------------------------------------------------------ busca pelo produto
+  // SKU/EAN e/ou Descrição do Produto no topo: acha os produtos no cadastro
+  // e restringe a lista aos fornecedores ligados a eles (Produto por
+  // Fornecedor). Descrição casa a frase inteira; EAN também procura nos
+  // EANs secundários (produto_eans). A situação (ativo/inativo) vale aqui.
+  const limparTermo = (v) => String(v || '').trim()
+    .replace(/[%_,()\\]/g, ' ').replace(/\s+/g, ' ').trim();
+
+  function termoBuscaProduto() {
+    return {
+      codigo: limparTermo(campoProdutoCodigo.value),
+      descricao: limparTermo(campoProdutoDescricao.value),
+    };
+  }
+
+  function buscaProdutoAtiva() {
+    const { codigo, descricao } = termoBuscaProduto();
+    return codigo.length >= 2 || descricao.length >= 3;
+  }
+
+  async function buscarProdutosTopo() {
+    const seq = ++buscaProdutoSeq;
+    const { codigo, descricao } = termoBuscaProduto();
+    if (!buscaProdutoAtiva()) {
+      produtosBuscaTopo = null;
+      buscaProdutoPendente = false;
+      buscaProdutoAviso = '';
+      desenharSugestoes();
+      return;
+    }
+    buscaProdutoPendente = true;
+    buscaProdutoAviso = '';
+    desenharSugestoes();
+    try {
+      const situacao = campoSituacao.value;
+      const montarConsulta = (exato) => {
+        let consulta = sb.from('produtos')
+          .select('id, sku, ean, descricao, ativo')
+          .order(descricao.length >= 3 ? 'descricao' : 'sku', { ascending: true })
+          .limit(200);
+        if (codigo.length >= 2) {
+          consulta = exato
+            ? consulta.or(`sku.eq.${codigo},ean.eq.${codigo}`)
+            : consulta.or(`sku.ilike.%${codigo}%,ean.ilike.%${codigo}%`);
+        }
+        if (descricao.length >= 3) {
+          consulta = consulta.ilike('descricao', `%${descricao}%`);
+        }
+        if (situacao === 'ativo') consulta = consulta.neq('ativo', false);
+        if (situacao === 'inativo') consulta = consulta.eq('ativo', false);
+        return consulta;
+      };
+      // SKU/EAN exato primeiro: "8901" não pode trazer todo EAN que
+      // contém 8901. Sem exato, procura contendo (digitação parcial).
+      let produtos = [];
+      if (codigo.length >= 2) {
+        const exatos = await montarConsulta(true);
+        if (exatos.error) throw new Error(exatos.error.message);
+        produtos = exatos.data || [];
+      }
+      if (!produtos.length) {
+        const { data, error } = await montarConsulta(false);
+        if (error) throw new Error(error.message);
+        produtos = data || [];
+      }
+
+      // EAN secundário: produto cujo EAN principal é outro. Com SKU/EAN
+      // exato já encontrado, só o EAN secundário exato entra.
+      if (codigo.length >= 2 && !descricao) {
+        let consultaEans = sb.from('produto_eans').select('produto_id, ean').limit(200);
+        consultaEans = produtos.length
+          ? consultaEans.eq('ean', codigo)
+          : consultaEans.ilike('ean', `%${codigo}%`);
+        const eans = await consultaEans;
+        const idsExtras = [...new Set((eans.data || []).map((e) => e.produto_id))]
+          .filter((id) => !produtos.some((p) => p.id === id));
+        if (idsExtras.length) {
+          let extras = sb.from('produtos')
+            .select('id, sku, ean, descricao, ativo').in('id', idsExtras);
+          if (situacao === 'ativo') extras = extras.neq('ativo', false);
+          if (situacao === 'inativo') extras = extras.eq('ativo', false);
+          const { data: dadosExtras } = await extras;
+          produtos = produtos.concat(dadosExtras || []);
+        }
+      }
+
+      // Descrição: começa com o termo primeiro, depois palavra inteira,
+      // depois o resto — cada grupo em ordem alfabética.
+      if (descricao.length >= 3) {
+        const termo = descricao.toLowerCase();
+        const grupo = (p) => {
+          const d = String(p.descricao || '').toLowerCase();
+          if (d.startsWith(termo)) return 0;
+          if (` ${d} `.includes(` ${termo} `) || d.includes(` ${termo}`)) return 1;
+          return 2;
+        };
+        produtos.sort((a, b) => grupo(a) - grupo(b)
+          || String(a.descricao || '').localeCompare(String(b.descricao || '')));
+      } else {
+        produtos.sort((a, b) => String(a.sku || '').localeCompare(
+          String(b.sku || ''), 'pt-BR', { numeric: true }));
+      }
+
+      const porFornecedor = new Map();
+      const porId = new Map(produtos.map((p) => [p.id, p]));
+      for (let i = 0; i < produtos.length; i += 200) {
+        const lote = produtos.slice(i, i + 200).map((p) => p.id);
+        // eslint-disable-next-line no-await-in-loop
+        const vinculos = [];
+        for (let deslocamento = 0; ; deslocamento += 1000) {
+          // eslint-disable-next-line no-await-in-loop
+          const { data: pagina, error: erroVinculos } = await sb
+            .from('produto_por_fornecedor')
+            .select('fornecedor_id, produto_id, codigo_produto_fornecedor')
+            .in('produto_id', lote)
+            .range(deslocamento, deslocamento + 999);
+          if (erroVinculos) throw new Error(erroVinculos.message);
+          vinculos.push(...(pagina || []));
+          if (!pagina || pagina.length < 1000) break;
+        }
+        for (const v of vinculos) {
+          if (!porFornecedor.has(v.fornecedor_id)) porFornecedor.set(v.fornecedor_id, []);
+          const lista = porFornecedor.get(v.fornecedor_id);
+          const produto = porId.get(v.produto_id);
+          if (produto && !lista.some((p) => p.id === produto.id)) lista.push(produto);
+        }
+      }
+
+      if (seq !== buscaProdutoSeq) return; // chegou busca mais nova
+      produtosBuscaTopo = porFornecedor;
+      buscaProdutoPendente = false;
+      buscaProdutoAviso = produtos.length >= 200
+        ? 'Muitos produtos com esse termo — refine a busca do produto.'
+        : (!produtos.length
+          ? 'Nenhum produto encontrado com esse SKU/EAN ou descrição.'
+          : (!porFornecedor.size
+            ? 'Produto encontrado, mas sem fornecedor ligado em Produto por Fornecedor.'
+            : ''));
+      desenharSugestoes();
+    } catch (erro) {
+      if (seq !== buscaProdutoSeq) return;
+      produtosBuscaTopo = new Map();
+      buscaProdutoPendente = false;
+      buscaProdutoAviso = `Não foi possível pesquisar o produto: ${erro.message}`;
+      desenharSugestoes();
+    }
+  }
+
+  function agendarBuscaProduto() {
+    clearTimeout(buscaProdutoTimer);
+    buscaProdutoTimer = setTimeout(buscarProdutosTopo, 350);
+  }
+
   // ------------------------------------------------------------ busca de fornecedor
   function filtrar() {
     const codigo = digitos(campoCodigo.value);
@@ -991,6 +1161,8 @@ export async function render(raiz, ctx) {
         const alvo = `${f.razao_social || ''} ${f.nome_fantasia || ''}`.toLowerCase();
         if (!alvo.includes(descricao)) return false;
       }
+      // Busca pelo produto: só fornecedores ligados ao produto encontrado.
+      if (produtosBuscaTopo && !produtosBuscaTopo.has(f.id)) return false;
       return true;
     });
   }
@@ -1002,8 +1174,14 @@ export async function render(raiz, ctx) {
       ? `${fornecedores.length} fornecedor(es)`
       : `${encontrados.length} de ${fornecedores.length} fornecedor(es)`;
 
+    if (buscaProdutoPendente) {
+      alvoSugestoes.innerHTML = '<p class="sub">Pesquisando produto…</p>';
+      return;
+    }
+
     if (!encontrados.length) {
-      alvoSugestoes.innerHTML = '<p class="sub">Nenhum fornecedor encontrado com esse filtro.</p>';
+      alvoSugestoes.innerHTML = `<p class="sub">${esc(buscaProdutoAviso
+        || 'Nenhum fornecedor encontrado com esse filtro.')}</p>`;
       selecionar(null);
       return;
     }
@@ -1021,14 +1199,25 @@ export async function render(raiz, ctx) {
       return;
     }
 
+    const rotuloProdutosBusca = (f) => {
+      const lista = produtosBuscaTopo?.get(f.id) || [];
+      if (!lista.length) return '';
+      const primeiro = lista[0];
+      return `${primeiro.sku || ''} - ${primeiro.descricao || ''}`
+        + (lista.length > 1 ? ` (+${lista.length - 1})` : '');
+    };
+
     alvoSugestoes.innerHTML = `
+      ${buscaProdutoAviso ? `<p class="sub">${esc(buscaProdutoAviso)}</p>` : ''}
       <div class="tabela-rolagem" style="max-height:230px">
         <table><thead><tr><th>Código</th><th>Fornecedor</th>
+          ${produtosBuscaTopo ? '<th>Produto encontrado</th>' : ''}
           <th>Produtos</th><th></th></tr></thead>
         <tbody>
           ${encontrados.map((f) => `<tr>
             <td class="mono">${esc(f.cnpj_cpf || '—')}</td>
             <td>${esc(nomeFornecedor(f))}</td>
+            ${produtosBuscaTopo ? `<td>${esc(rotuloProdutosBusca(f))}</td>` : ''}
             <td class="num" data-contagem="${esc(f.id)}">${contagemVinculos.has(f.id) ? contagemVinculos.get(f.id) : '…'}</td>
             <td><button type="button" class="botao-pequeno"
                   data-escolher="${esc(f.id)}">Ver produtos</button></td>
@@ -1060,8 +1249,14 @@ export async function render(raiz, ctx) {
     produtosAtuais = [];
     tabelaAtual = [];
     totalVinculos = null;
-    filtroCodigoProduto = '';
-    filtroDescricaoProduto = '';
+    // Com a busca pelo produto ativa, a lista do fornecedor já abre
+    // filtrada pelo produto pesquisado no topo.
+    const termoTopo = fornecedor && produtosBuscaTopo ? termoBuscaProduto() : null;
+    filtroCodigoProduto = termoTopo && termoTopo.codigo.length >= 2 ? termoTopo.codigo : '';
+    filtroDescricaoProduto = termoTopo && termoTopo.descricao.length >= 3 ? termoTopo.descricao : '';
+    idsBuscaTopoAtual = fornecedor && produtosBuscaTopo
+      ? new Set((produtosBuscaTopo.get(fornecedor.id) || []).map((p) => p.id))
+      : null;
 
     if (!fornecedor) {
       tituloFornecedor.textContent = 'Nenhum fornecedor selecionado';
@@ -1086,14 +1281,21 @@ export async function render(raiz, ctx) {
     alvoProdutos.innerHTML = '<p class="carregando">Carregando produtos…</p>';
     conteudoTabela.innerHTML = '<p class="carregando">Carregando preço tabelado…</p>';
 
+    // Com busca pelo produto, traz direto os vínculos dos produtos
+    // encontrados (não depende dos primeiros 500 do fornecedor).
+    let consultaProdutos = sb.from('produto_por_fornecedor')
+      .select('id, codigo_produto_fornecedor, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
+        + 'categoria_id, subcategoria_id, familia_id, marca_id, '
+        + 'arm_categorias(descricao), arm_marcas(descricao))')
+      .eq('fornecedor_id', fornecedor.id)
+      .order('id', { ascending: true })
+      .limit(500);
+    if (idsBuscaTopoAtual && idsBuscaTopoAtual.size) {
+      consultaProdutos = consultaProdutos.in('produto_id', [...idsBuscaTopoAtual]);
+    }
+
     const [produtos, tabela, total] = await Promise.all([
-      sb.from('produto_por_fornecedor')
-        .select('id, codigo_produto_fornecedor, produtos!inner(id, sku, ean, descricao, unidade, ativo, '
-          + 'categoria_id, subcategoria_id, familia_id, marca_id, '
-          + 'arm_categorias(descricao), arm_marcas(descricao))')
-        .eq('fornecedor_id', fornecedor.id)
-        .order('id', { ascending: true })
-        .limit(500),
+      consultaProdutos,
       sb.from('preco_tabelado')
         .select('*')
         .eq('fornecedor_id', fornecedor.id)
@@ -1131,11 +1333,14 @@ export async function render(raiz, ctx) {
       const p = v.produtos || {};
       if (situacao === 'ativo' && p.ativo === false) return false;
       if (situacao === 'inativo' && p.ativo !== false) return false;
-      if (buscaCodigo) {
+      const veioDaBuscaTopo = idsBuscaTopoAtual && idsBuscaTopoAtual.has(p.id)
+        && filtroCodigoProduto === (termoBuscaProduto().codigo || '')
+        && filtroDescricaoProduto === (termoBuscaProduto().descricao || '');
+      if (buscaCodigo && !veioDaBuscaTopo) {
         const alvo = `${v.codigo_produto_fornecedor || ''} ${p.sku || ''} ${p.ean || ''}`.toLowerCase();
         if (!alvo.includes(buscaCodigo)) return false;
       }
-      if (buscaDescricao) {
+      if (buscaDescricao && !veioDaBuscaTopo) {
         if (!(p.descricao || '').toLowerCase().includes(buscaDescricao)) return false;
       }
       return true;
@@ -2307,7 +2512,13 @@ export async function render(raiz, ctx) {
   for (const campo of [campoCodigo, campoDescricao]) {
     campo.addEventListener('input', desenharSugestoes);
   }
-  campoSituacao.addEventListener('change', desenharProdutos);
+  for (const campo of [campoProdutoCodigo, campoProdutoDescricao]) {
+    campo.addEventListener('input', agendarBuscaProduto);
+  }
+  campoSituacao.addEventListener('change', () => {
+    desenharProdutos();
+    if (buscaProdutoAtiva()) agendarBuscaProduto();
+  });
 
   desenharSugestoes();
   carregarFornecedores();
